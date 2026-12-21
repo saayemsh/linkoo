@@ -31,26 +31,6 @@ click_log = db.reference("click_log")
 analytics_meta = db.reference("analytics_meta")
 
 
-def _seed_demo_click_log():
-    """Seed realistic sample click counts once for graph preview."""
-    today = datetime.now(timezone.utc).date()
-    sample = {}
-    # Spread realistic activity across the last ~150 days for Day / Week / Month views
-    pattern_recent = [14, 9, 22, 18, 31, 27, 19, 36, 42, 28, 33, 47, 39, 52]
-    for i, val in enumerate(pattern_recent):
-        d = today - timedelta(days=len(pattern_recent) - 1 - i)
-        sample[d.isoformat()] = val
-    # Weekly / monthly historical points
-    for w in range(2, 22):
-        d1 = today - timedelta(days=w * 7 + 1)
-        d2 = today - timedelta(days=w * 7 + 4)
-        sample[d1.isoformat()] = 18 + (w * 7) % 29
-        sample[d2.isoformat()] = 12 + (w * 11) % 24
-    click_log.set(sample)
-    analytics_meta.update({"seeded": True, "demo": True})
-    return sample
-
-
 def _shift_month(year, month, delta):
     idx = (year * 12 + (month - 1)) + delta
     return idx // 12, (idx % 12) + 1
@@ -176,16 +156,15 @@ def home():
     if session.get("admin"):
         data = links.order_by_child("created").limit_to_last(100).get() or {}
         rows = [{"code": k, **v} for k, v in reversed(list(data.items()))]
+        meta = analytics_meta.get() or {}
+        if meta.get("demo"):
+            click_log.delete()
+            analytics_meta.delete()
         today = datetime.now(timezone.utc).date()
         start_y, start_m = _shift_month(today.year, today.month, -11)
         start_key = f"{start_y:04d}-{start_m:02d}-01"
         raw_log = click_log.order_by_key().start_at(start_key).get() or {}
-        meta = analytics_meta.get() or {}
-        if not raw_log and not meta.get("seeded"):
-            raw_log = _seed_demo_click_log()
-            meta = {"seeded": True, "demo": True}
         analytics = build_analytics(raw_log)
-        analytics["isDemo"] = bool(meta.get("demo"))
     return render_template("index.html", admin=session.get("admin"), rows=rows, analytics=analytics)
 
 
@@ -263,7 +242,7 @@ def clear_stats():
     elif secrets.compare_digest(request.form.get("password", "").encode(), ADMIN_PASSWORD.encode()):
         failures.pop(ip, None)
         click_log.delete()
-        analytics_meta.set({"seeded": True, "demo": False})
+        analytics_meta.delete()
         all_links = links.get() or {}
         if all_links:
             updates = {f"{code}/clicks": 0 for code in all_links.keys()}
@@ -287,5 +266,4 @@ def go(code):
     day_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     ref.update({"clicks": {".sv": {"increment": 1}}})
     click_log.update({day_key: {".sv": {"increment": 1}}})
-    analytics_meta.update({"seeded": True, "demo": False})
     return redirect(data["url"], code=302)

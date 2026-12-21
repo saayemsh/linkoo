@@ -194,11 +194,11 @@ if (analyticsCard && chartWrap) {
     if (!points.length) return;
 
     const width = Math.max(300, Math.floor(chartWrap.clientWidth || 600));
-    const height = 152;
+    const height = 112;
     const padLeft = 32;
     const padRight = 12;
-    const padTop = 14;
-    const padBottom = 24;
+    const padTop = 10;
+    const padBottom = 20;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
     const baselineY = padTop + plotH;

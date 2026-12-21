@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=10">
-<script src="/static/app.js?v=5" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=12">
+<script src="/static/app.js?v=6" defer></script>
 </head>
 <body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}">
 
@@ -124,7 +124,6 @@
     <header class="topbar">
       <div class="topbar-left">
         <h1 class="page-title">Dashboard</h1>
-        {% if analytics.isDemo %}<span class="demo-pill">Sample data</span>{% endif %}
       </div>
 
       <div class="topbar-right">
@@ -308,7 +307,7 @@
           {% set pct = ((t.clicks / max_link_clicks) * 100)|round|int if t.clicks > 0 else 0 %}
           <div class="top-item">
             <div class="top-meta">
-              <a class="top-slug" href="{{ request.host_url ~ t.code }}" target="_blank" rel="noopener noreferrer">/{{ t.code }}</a>
+              <a class="top-slug" href="{{ request.host_url ~ t.code }}" target="_blank" rel="noopener noreferrer" title="{{ request.host_url ~ t.code }}">{{ request.host }}/{{ t.code }}</a>
               <span class="top-count">{{ t.clicks }}</span>
             </div>
             <div class="progress-track">
@@ -345,7 +344,7 @@
               {% set short = request.host_url ~ r.code %}
               <tr class="link-row" data-search="{{ (r.code ~ ' ' ~ r.url)|lower }}">
                 <td class="cell-short">
-                  <a class="short-link" href="{{ short }}" target="_blank" rel="noopener noreferrer">/{{ r.code }}</a>
+                  <a class="short-link" href="{{ short }}" target="_blank" rel="noopener noreferrer" title="{{ short }}"><span class="short-domain">{{ request.host }}/</span>{{ r.code }}</a>
                 </td>
                 <td class="cell-dest">
                   <a class="dest-link" href="{{ r.url }}" target="_blank" rel="noopener noreferrer" title="{{ r.url }}">{{ r.url }}</a>
