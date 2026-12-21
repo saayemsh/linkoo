@@ -4,48 +4,64 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>My links</title>
-<link rel="stylesheet" href="/static/style.css">
+<title>Linkoo</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap">
+<link rel="stylesheet" href="/static/style.css?v=2">
+<script src="/static/app.js" defer></script>
 </head>
 <body>
+<header>
+  <nav>
+    <b>linkoo</b>
+    {% if admin %}
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="ghost">Log out</button>
+    </form>
+    {% endif %}
+  </nav>
+  <h1>Long link in, short link out.</h1>
+</header>
 <main>
-<h1>My links</h1>
-{% for m in get_flashed_messages() %}<p class="note">{{ m }}</p>{% endfor %}
+{% for m in get_flashed_messages() %}<p class="note" role="status">{{ m }}</p>{% endfor %}
 
 {% if not admin %}
-<form method="post" action="/login">
+<form class="panel" method="post" action="/login">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-  <input type="password" name="password" placeholder="Password" required autocomplete="current-password">
+  <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
   <button>Log in</button>
 </form>
 {% else %}
-<form method="post" action="/create">
+<form class="panel" method="post" action="/create">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-  <input type="url" name="url" placeholder="Long link" required>
-  <input name="code" placeholder="Custom name (optional)" maxlength="32">
+  <label>Long link <input type="url" name="url" placeholder="https://" required></label>
+  <label>Custom name (optional) <input name="code" placeholder="my-link" maxlength="32"></label>
   <button>Shorten link</button>
 </form>
-<ul>
+
+<h2>Your links</h2>
 {% for r in rows %}
-  <li>
-    <div>
-      <a href="/{{ r.code }}" rel="noreferrer">/{{ r.code }}</a>
-      <span>{{ r.clicks }} clicks</span>
-      <small>{{ r.url }}</small>
+{% set short = request.host_url ~ r.code %}
+<article>
+  <div class="from">
+    <small>Original · {{ r.clicks }} clicks</small>
+    <a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}</a>
+  </div>
+  <div class="to">
+    <small>Short link</small>
+    <a href="{{ short }}" target="_blank" rel="noopener noreferrer">{{ short }}</a>
+    <div class="actions">
+      <button type="button" data-copy="{{ short }}">Copy link</button>
+      <form method="post" action="/delete/{{ r.code }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button class="ghost">Delete</button>
+      </form>
     </div>
-    <form method="post" action="/delete/{{ r.code }}">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <button class="quiet">Delete</button>
-    </form>
-  </li>
+  </div>
+</article>
 {% else %}
-  <li>No links yet. Paste a long link above.</li>
+<p>No links yet. Paste a long link above to make your first one.</p>
 {% endfor %}
-</ul>
-<form method="post" action="/logout">
-  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-  <button class="quiet">Log out</button>
-</form>
 {% endif %}
 </main>
 </body>
