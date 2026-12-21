@@ -3,9 +3,8 @@ from datetime import timedelta
 from urllib.parse import urlparse
 
 import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import credentials, db
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
-from google.api_core.exceptions import AlreadyExists, NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 
@@ -24,8 +23,14 @@ SECRET_KEY = os.environ["SECRET_KEY"]
 if len(ADMIN_PASSWORD) < 12 or len(SECRET_KEY) < 32:
     raise RuntimeError("ADMIN_PASSWORD needs 12+ characters, SECRET_KEY needs 32+")
 
-firebase_admin.initialize_app(credentials.Certificate(service_account()))
-links = firestore.client().collection("links")
+firebase_admin.initialize_app(
+    credentials.Certificate(service_account()),
+    {"databaseURL": os.environ["FIREBASE_DB_URL"].strip()})
+links = db.reference("links")
+
+
+class Taken(Exception):
+    pass
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
@@ -82,8 +87,8 @@ def health():
 def home():
     rows = []
     if session.get("admin"):
-        query = links.order_by("created", direction=firestore.Query.DESCENDING).limit(100)
-        rows = [{"code": d.id, **d.to_dict()} for d in query.stream()]
+        data = links.order_by_child("created").limit_to_last(100).get() or {}
+        rows = [{"code": k, **v} for k, v in reversed(list(data.items()))]
     return render_template("index.html", admin=session.get("admin"), rows=rows)
 
 
@@ -129,11 +134,15 @@ def create():
     else:
         alphabet = string.ascii_letters + string.digits
         code = custom or "".join(secrets.choice(alphabet) for _ in range(7))
+        def put(current):
+            if current is not None:
+                raise Taken
+            return {"url": target, "clicks": 0, "created": {".sv": "timestamp"}}
+
         try:
-            links.document(code).create(
-                {"url": target, "clicks": 0, "created": firestore.SERVER_TIMESTAMP})
+            links.child(code).transaction(put)
             flash(f"Created: {request.host_url}{code}")
-        except AlreadyExists:
+        except Taken:
             flash("That name is taken. Try another.")
     return redirect(url_for("home"))
 
@@ -142,7 +151,7 @@ def create():
 def delete(code):
     require_admin()
     if CODE_RE.match(code):
-        links.document(code).delete()
+        links.child(code).delete()
         flash("Deleted.")
     return redirect(url_for("home"))
 
@@ -151,12 +160,9 @@ def delete(code):
 def go(code):
     if not CODE_RE.match(code):
         abort(404)
-    ref = links.document(code)
-    doc = ref.get()
-    if not doc.exists:
+    ref = links.child(code)
+    data = ref.get()
+    if not data or "url" not in data:
         abort(404)
-    try:
-        ref.update({"clicks": firestore.Increment(1)})
-    except NotFound:
-        abort(404)
-    return redirect(doc.to_dict()["url"], code=302)
+    ref.update({"clicks": {".sv": {"increment": 1}}})
+    return redirect(data["url"], code=302)
