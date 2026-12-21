@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=6">
-<script src="/static/app.js?v=2" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=8">
+<script src="/static/app.js?v=3" defer></script>
 </head>
 <body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}">
 
@@ -149,8 +149,28 @@
       </div>
     </aside>
 
-    <!-- Right column: Links Feed -->
+    <!-- Right column: Click Analytics + Links Feed -->
     <section class="feed" aria-labelledby="links-heading">
+      <section class="analytics-card" id="analytics-card" aria-labelledby="analytics-heading" data-analytics='{{ analytics|tojson }}'>
+        <div class="analytics-head">
+          <div class="analytics-title-group">
+            <h2 id="analytics-heading" class="analytics-title">Click analytics</h2>
+            <span class="analytics-summary" id="analytics-summary">0 clicks · Last 14 days</span>
+          </div>
+          <div class="range-tabs" role="tablist" aria-label="Analytics range">
+            <button type="button" class="range-tab is-active" role="tab" aria-selected="true" data-range="day">Day</button>
+            <button type="button" class="range-tab" role="tab" aria-selected="false" data-range="week">Week</button>
+            <button type="button" class="range-tab" role="tab" aria-selected="false" data-range="month">Month</button>
+          </div>
+        </div>
+        <div class="chart-wrap" id="analytics-chart">
+          <div class="chart-tooltip is-hidden" id="chart-tooltip" role="tooltip"></div>
+        </div>
+        {% if not analytics.hasData %}
+        <p class="analytics-note">New clicks are tracked daily starting now.{% if total_clicks > 0 %} Previous {{ total_clicks }} click{% if total_clicks != 1 %}s{% endif %} occurred before daily tracking was enabled.{% endif %}</p>
+        {% endif %}
+      </section>
+
       <div class="feed-toolbar">
         <div class="feed-title-wrap">
           <h2 id="links-heading" class="feed-title">Your links</h2>

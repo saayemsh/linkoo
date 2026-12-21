@@ -1,5 +1,5 @@
 import base64, json, os, re, secrets, string, time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 import firebase_admin
@@ -27,6 +27,70 @@ firebase_admin.initialize_app(
     credentials.Certificate(service_account()),
     {"databaseURL": os.environ["FIREBASE_DB_URL"].strip()})
 links = db.reference("links")
+click_log = db.reference("click_log")
+
+
+def _shift_month(year, month, delta):
+    idx = (year * 12 + (month - 1)) + delta
+    return idx // 12, (idx % 12) + 1
+
+
+def build_analytics(raw_log):
+    today = datetime.now(timezone.utc).date()
+    counts = {}
+    for k, v in (raw_log or {}).items():
+        if isinstance(k, str) and isinstance(v, (int, float)):
+            counts[k] = int(v)
+
+    # Last 14 days
+    days = []
+    for i in range(13, -1, -1):
+        d = today - timedelta(days=i)
+        key = d.isoformat()
+        days.append({
+            "label": d.strftime("%b ") + str(d.day),
+            "full": d.strftime("%b ") + f"{d.day}, {d.year}",
+            "value": counts.get(key, 0),
+        })
+
+    # Last 8 weeks (Monday–Sunday)
+    this_monday = today - timedelta(days=today.weekday())
+    weeks = []
+    for i in range(7, -1, -1):
+        start = this_monday - timedelta(weeks=i)
+        end = start + timedelta(days=6)
+        total = 0
+        for offset in range(7):
+            total += counts.get((start + timedelta(days=offset)).isoformat(), 0)
+        weeks.append({
+            "label": start.strftime("%b ") + str(start.day),
+            "full": f"{start.strftime('%b')} {start.day} – {end.strftime('%b')} {end.day}",
+            "value": total,
+        })
+
+    # Last 12 months
+    month_totals = {}
+    for k, val in counts.items():
+        if len(k) >= 7:
+            ym = k[:7]
+            month_totals[ym] = month_totals.get(ym, 0) + val
+    months = []
+    for delta in range(-11, 1):
+        y, m = _shift_month(today.year, today.month, delta)
+        d = datetime(y, m, 1).date()
+        ym = f"{y:04d}-{m:02d}"
+        months.append({
+            "label": d.strftime("%b"),
+            "full": d.strftime("%B %Y"),
+            "value": month_totals.get(ym, 0),
+        })
+
+    return {
+        "day": days,
+        "week": weeks,
+        "month": months,
+        "hasData": any(v > 0 for v in counts.values()),
+    }
 
 
 class Taken(Exception):
@@ -87,10 +151,16 @@ def health():
 @app.get("/")
 def home():
     rows = []
+    analytics = None
     if session.get("admin"):
         data = links.order_by_child("created").limit_to_last(100).get() or {}
         rows = [{"code": k, **v} for k, v in reversed(list(data.items()))]
-    return render_template("index.html", admin=session.get("admin"), rows=rows)
+        today = datetime.now(timezone.utc).date()
+        start_y, start_m = _shift_month(today.year, today.month, -11)
+        start_key = f"{start_y:04d}-{start_m:02d}-01"
+        raw_log = click_log.order_by_key().start_at(start_key).get() or {}
+        analytics = build_analytics(raw_log)
+    return render_template("index.html", admin=session.get("admin"), rows=rows, analytics=analytics)
 
 
 @app.post("/login")
@@ -165,5 +235,7 @@ def go(code):
     data = ref.get()
     if not data or "url" not in data:
         abort(404)
+    day_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     ref.update({"clicks": {".sv": {"increment": 1}}})
+    click_log.update({day_key: {".sv": {"increment": 1}}})
     return redirect(data["url"], code=302)
