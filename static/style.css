@@ -25,7 +25,7 @@ small{display:block;opacity:.7;margin-bottom:.3rem}
 a{color:inherit}
 .to>a{font-size:1.2rem;font-weight:800}
 .actions{display:flex;gap:.5rem;margin-top:.8rem;flex-wrap:wrap}
-.actions button{padding:.45rem .9rem}
+.actions button,.actions .btn{padding:.45rem .9rem;border-radius:10px;text-decoration:none;display:inline-flex;align-items:center}
 .note{background:var(--lime);color:#17134a;padding:.8rem 1rem;border-radius:12px;font-weight:600;overflow-wrap:anywhere}
 @media(max-width:36rem){article{grid-template-columns:1fr}.to{border-left:0;border-top:2px dashed var(--line)}}
 
