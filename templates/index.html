@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>My links</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+<h1>My links</h1>
+{% for m in get_flashed_messages() %}<p class="note">{{ m }}</p>{% endfor %}
+
+{% if not admin %}
+<form method="post" action="/login">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="password" name="password" placeholder="Password" required autocomplete="current-password">
+  <button>Log in</button>
+</form>
+{% else %}
+<form method="post" action="/create">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="url" name="url" placeholder="Long link" required>
+  <input name="code" placeholder="Custom name (optional)" maxlength="32">
+  <button>Shorten link</button>
+</form>
+<ul>
+{% for r in rows %}
+  <li>
+    <div>
+      <a href="/{{ r.code }}" rel="noreferrer">/{{ r.code }}</a>
+      <span>{{ r.clicks }} clicks</span>
+      <small>{{ r.url }}</small>
+    </div>
+    <form method="post" action="/delete/{{ r.code }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="quiet">Delete</button>
+    </form>
+  </li>
+{% else %}
+  <li>No links yet. Paste a long link above.</li>
+{% endfor %}
+</ul>
+<form method="post" action="/logout">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <button class="quiet">Log out</button>
+</form>
+{% endif %}
+</main>
+</body>
+</html>
