@@ -502,12 +502,16 @@ button, input {
   opacity: 1;
 }
 
-/* Row 1: 4 KPI Cards */
+/* Row 1: KPI Cards */
 .kpi-row {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0.6rem;
+}
+
+#view-analytics .kpi-row {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .kpi-card {
@@ -1376,7 +1380,8 @@ button, input {
     overflow: visible;
   }
 
-  .kpi-row {
+  .kpi-row,
+  #view-analytics .kpi-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

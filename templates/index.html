@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 <script src="/static/app.js?v=7" defer></script>
 </head>
 <body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}">
@@ -60,6 +60,8 @@
 {% set avg_clicks = (total_clicks / total_links) if total_links > 0 else 0 %}
 {% set top_links = (rows | sort(attribute='clicks', reverse=True))[:4] %}
 {% set max_link_clicks = (top_links[0].clicks if top_links and top_links[0].clicks > 0 else 1) %}
+{% set top_country = breakdown.dimensions.country[0] if breakdown.dimensions.country else None %}
+{% set top_ref = breakdown.dimensions.referrer[0] if breakdown.dimensions.referrer else None %}
 
 <div class="app-frame">
   <!-- Left Navigation Sidebar -->
@@ -247,6 +249,21 @@
         <strong class="kpi-value">{{ "%.1f"|format(avg_clicks) }}</strong>
         <div class="kpi-foot"><span class="trend trend-neutral">Ratio</span> <span class="trend-note">Clicks per link</span></div>
       </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="2" y1="12" x2="22" y2="12"/>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+            </svg>
+          </span>
+          <span class="kpi-label">Top Country</span>
+        </div>
+        <strong class="kpi-value kpi-value-sm" title="{{ top_country.name if top_country else 'No data' }}">{{ top_country.name if top_country else "—" }}</strong>
+        <div class="kpi-foot"><span class="trend trend-up">{{ (top_country.clicks ~ " click" ~ ("s" if top_country.clicks != 1 else "")) if top_country else "0 clicks" }}</span> <span class="trend-note">{{ (top_country.share ~ "% share") if top_country else "No data" }}</span></div>
+      </div>
     </section>
 
     <!-- Row 2: Smooth Area Chart (Left) + Create Short Link (Right) -->
@@ -393,8 +410,6 @@
 
     <!-- Analytics Details Engine View (Adsterra-style breakdowns, no payment metrics) -->
     <div class="view-pane is-hidden" id="view-analytics" data-breakdown='{{ breakdown|tojson }}'>
-      {% set top_country = breakdown.dimensions.country[0] if breakdown.dimensions.country else None %}
-      {% set top_ref = breakdown.dimensions.referrer[0] if breakdown.dimensions.referrer else None %}
       <section class="kpi-row" aria-label="Click source summary">
         <div class="kpi-card">
           <div class="kpi-head">
