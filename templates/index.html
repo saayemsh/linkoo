@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>Linkoo</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=3">
+<link rel="stylesheet" href="/static/style.css?v=4">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -32,15 +32,22 @@
   <button>Log in</button>
 </form>
 {% else %}
-<form class="panel create" method="post" action="/create">
-  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-  <label>Long link <input type="url" name="url" placeholder="https://" required></label>
-  <label>Custom name (optional) <input name="code" placeholder="my-link" maxlength="32"></label>
-  <button>Shorten link</button>
-</form>
+<section class="section create-section" aria-labelledby="create-heading">
+  <h2 id="create-heading">Create a short link</h2>
+  <form class="panel create" method="post" action="/create">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Long link <input type="url" name="url" placeholder="https://" required></label>
+    <label>Custom name (optional) <input name="code" placeholder="my-link" maxlength="32"></label>
+    <button>Shorten link</button>
+  </form>
+</section>
 
-<h2>Your links</h2>
-<section class="list" tabindex="0" aria-label="Your links">
+<section class="section links-section" aria-labelledby="links-heading">
+  <div class="section-head">
+    <h2 id="links-heading">Your links</h2>
+    <span class="count">{{ rows|length }} total</span>
+  </div>
+  <div class="list" tabindex="0" aria-label="Your links">
 {% for r in rows %}
 {% set short = request.host_url ~ r.code %}
 <article>
@@ -64,6 +71,7 @@
 {% else %}
 <p>No links yet. Paste a long link above to make your first one.</p>
 {% endfor %}
+  </div>
 </section>
 {% endif %}
 </main>
