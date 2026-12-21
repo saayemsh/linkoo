@@ -4,14 +4,39 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+{% if admin %}<meta name="csrf-token" content="{{ csrf_token() }}">{% endif %}
 <title>Linkoo — Analytics Dashboard</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=16">
-<script src="/static/app.js?v=8" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=18">
+<script src="/static/app.js?v=10" defer></script>
 </head>
-<body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}">
+<body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}"{% if admin %} data-initial-view="{{ initial_view or 'overview' }}"{% endif %}>
+
+{% macro render_toast(m, compact=False) %}
+{% set is_success = m.startswith('Created:') %}
+{% set is_info = m in ('Deleted.', 'Statistics cleared.') %}
+<div class="toast{% if compact %} toast-inline{% endif %} {% if is_success %}toast-success{% elif is_info %}toast-neutral{% else %}toast-error{% endif %}" role="status">
+  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    {% if is_success %}
+    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+    <polyline points="22 4 12 14.01 9 11.01"/>
+    {% else %}
+    <circle cx="12" cy="12" r="10"/>
+    <line x1="12" y1="8" x2="12" y2="12"/>
+    <line x1="12" y1="16" x2="12.01" y2="16"/>
+    {% endif %}
+  </svg>
+  <span class="toast-text">{{ m }}</span>
+  <button type="button" class="toast-close" data-dismiss-toast aria-label="Dismiss message">
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18"/>
+      <line x1="6" y1="6" x2="18" y2="18"/>
+    </svg>
+  </button>
+</div>
+{% endmacro %}
 
 {% if not admin %}
 <div class="login-backdrop">
@@ -128,6 +153,10 @@
     <header class="topbar">
       <div class="topbar-left">
         <h1 class="page-title" id="page-title">Dashboard</h1>
+        <span class="live-badge is-connecting" id="live-status" title="Real-time WebSocket status" aria-live="polite">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="live-status-text">Connecting</span>
+        </span>
         <div class="mobile-view-switch" role="tablist" aria-label="View switch">
           <button type="button" class="m-tab is-active" data-view-switch="overview">Overview</button>
           <button type="button" class="m-tab" data-view-switch="analytics">Analytics</button>
@@ -169,29 +198,11 @@
       </div>
     </header>
 
-    {% for m in get_flashed_messages() %}
-    {% set is_success = m.startswith('Created:') %}
-    {% set is_info = m in ('Deleted.', 'Statistics cleared.') %}
-    <div class="toast {% if is_success %}toast-success{% elif is_info %}toast-neutral{% else %}toast-error{% endif %}" role="status">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        {% if is_success %}
-        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
-        <polyline points="22 4 12 14.01 9 11.01"/>
-        {% else %}
-        <circle cx="12" cy="12" r="10"/>
-        <line x1="12" y1="8" x2="12" y2="12"/>
-        <line x1="12" y1="16" x2="12.01" y2="16"/>
-        {% endif %}
-      </svg>
-      <span class="toast-text">{{ m }}</span>
-      <button type="button" class="toast-close" data-dismiss-toast aria-label="Dismiss message">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="18" y1="6" x2="6" y2="18"/>
-          <line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
-      </button>
+    <div class="notice-slot" data-notice-slot="clear_stats">
+      {% for m in get_flashed_messages(category_filter=['message']) %}
+      {{ render_toast(m) }}
+      {% endfor %}
     </div>
-    {% endfor %}
 
     <!-- Overview View -->
     <div class="view-pane" id="view-overview">
@@ -207,7 +218,7 @@
           </span>
           <span class="kpi-label">Total Links</span>
         </div>
-        <strong class="kpi-value">{{ total_links }}</strong>
+        <strong class="kpi-value" id="kpi-total-links">{{ total_links }}</strong>
         <div class="kpi-foot"><span class="trend trend-up">Active</span> <span class="trend-note">In workspace</span></div>
       </div>
 
@@ -222,8 +233,8 @@
           </span>
           <span class="kpi-label">Total Clicks</span>
         </div>
-        <strong class="kpi-value">{{ total_clicks }}</strong>
-        <div class="kpi-foot"><span class="trend trend-up">{{ breakdown.unique }} unique</span> <span class="trend-note">All time</span></div>
+        <strong class="kpi-value" id="kpi-total-clicks">{{ total_clicks }}</strong>
+        <div class="kpi-foot"><span class="trend trend-up" id="kpi-unique-badge">{{ breakdown.unique }} unique</span> <span class="trend-note">All time</span></div>
       </div>
 
       <div class="kpi-card">
@@ -250,7 +261,7 @@
           </span>
           <span class="kpi-label">Avg / Link</span>
         </div>
-        <strong class="kpi-value">{{ "%.1f"|format(avg_clicks) }}</strong>
+        <strong class="kpi-value" id="kpi-avg-clicks">{{ "%.1f"|format(avg_clicks) }}</strong>
         <div class="kpi-foot"><span class="trend trend-neutral">Ratio</span> <span class="trend-note">Clicks per link</span></div>
       </div>
 
@@ -265,8 +276,8 @@
           </span>
           <span class="kpi-label">Top Country</span>
         </div>
-        <strong class="kpi-value kpi-value-sm" title="{{ top_country.name if top_country else 'No data' }}">{{ top_country.name if top_country else "—" }}</strong>
-        <div class="kpi-foot"><span class="trend trend-up">{{ (top_country.clicks ~ " click" ~ ("s" if top_country.clicks != 1 else "")) if top_country else "0 clicks" }}</span> <span class="trend-note">{{ (top_country.share ~ "% share") if top_country else "No data" }}</span></div>
+        <strong class="kpi-value kpi-value-sm" id="kpi-top-country" title="{{ top_country.name if top_country else 'No data' }}">{{ top_country.name if top_country else "—" }}</strong>
+        <div class="kpi-foot"><span class="trend trend-up" id="kpi-top-country-clicks">{{ (top_country.clicks ~ " click" ~ ("s" if top_country.clicks != 1 else "")) if top_country else "0 clicks" }}</span> <span class="trend-note" id="kpi-top-country-share">{{ (top_country.share ~ "% share") if top_country else "No data" }}</span></div>
       </div>
 
       <div class="kpi-card">
@@ -281,8 +292,8 @@
           </span>
           <span class="kpi-label">Today's Clicks</span>
         </div>
-        <strong class="kpi-value">{{ today_clicks }}</strong>
-        <div class="kpi-foot"><span class="trend trend-up">{{ today_label }}</span> <span class="trend-note">UTC today</span></div>
+        <strong class="kpi-value" id="kpi-today-clicks">{{ today_clicks }}</strong>
+        <div class="kpi-foot"><span class="trend trend-up" id="kpi-today-label">{{ today_label }}</span> <span class="trend-note">UTC today</span></div>
       </div>
     </section>
 
@@ -315,8 +326,14 @@
             <span class="card-sub">Paste a URL to generate a short link</span>
           </div>
         </div>
-        <form class="create-form" method="post" action="/create">
+        <div class="notice-slot" data-notice-slot="create_overview">
+          {% for m in get_flashed_messages(category_filter=['create_overview']) %}
+          {{ render_toast(m, compact=True) }}
+          {% endfor %}
+        </div>
+        <form class="create-form" method="post" action="/create" data-async-form="create_overview">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="source" value="overview">
           <div class="field">
             <label for="url-input">Destination URL</label>
             <input id="url-input" type="url" name="url" placeholder="https://example.com/long-url" required autocomplete="off">
@@ -348,7 +365,7 @@
             <span class="card-sub">Most clicked slugs</span>
           </div>
         </div>
-        <div class="top-list">
+        <div class="top-list" id="top-links-list">
           {% for t in top_links %}
           {% set pct = ((t.clicks / max_link_clicks) * 100)|round|int if t.clicks > 0 else 0 %}
           <div class="top-item">
@@ -374,6 +391,11 @@
           </div>
           <span class="card-sub">Copy, open, or delete links</span>
         </div>
+        <div class="notice-slot" data-notice-slot="delete_overview">
+          {% for m in get_flashed_messages(category_filter=['delete_overview']) %}
+          {{ render_toast(m, compact=True) }}
+          {% endfor %}
+        </div>
 
         <div class="table-scroll" tabindex="0" aria-label="Recent shortened links">
           <table class="links-table">
@@ -385,7 +407,7 @@
                 <th class="col-actions">Actions</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody id="recent-links-tbody">
               {% for r in rows %}
               {% set short = request.host_url ~ r.code %}
               <tr class="link-row" data-search="{{ (r.code ~ ' ' ~ r.url)|lower }}">
@@ -406,6 +428,7 @@
                     <a class="act-btn act-open" href="{{ short }}" target="_blank" rel="noopener noreferrer" title="Open in new tab">Open</a>
                     <form method="post" action="/delete/{{ r.code }}" data-delete-form>
                       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                      <input type="hidden" name="source" value="overview">
                       <button type="submit" class="act-btn act-del" data-delete-btn title="Delete link">
                         <span data-label>Delete</span>
                       </button>
@@ -442,7 +465,7 @@
             </span>
             <span class="kpi-label">Total Clicks</span>
           </div>
-          <strong class="kpi-value">{{ total_clicks }}</strong>
+          <strong class="kpi-value" id="an-total-clicks">{{ total_clicks }}</strong>
           <div class="kpi-foot"><span class="trend trend-up">All links</span> <span class="trend-note">Tracked redirects</span></div>
         </div>
 
@@ -458,7 +481,7 @@
             </span>
             <span class="kpi-label">Unique Clicks</span>
           </div>
-          <strong class="kpi-value">{{ breakdown.unique }}</strong>
+          <strong class="kpi-value" id="an-unique-clicks">{{ breakdown.unique }}</strong>
           <div class="kpi-foot"><span class="trend trend-up">Distinct</span> <span class="trend-note">Hashed visitors</span></div>
         </div>
 
@@ -473,8 +496,8 @@
             </span>
             <span class="kpi-label">Top Country</span>
           </div>
-          <strong class="kpi-value kpi-value-sm">{{ top_country.name if top_country else "—" }}</strong>
-          <div class="kpi-foot"><span class="trend trend-neutral">{{ (top_country.clicks ~ " clicks") if top_country else "No data" }}</span></div>
+          <strong class="kpi-value kpi-value-sm" id="an-top-country">{{ top_country.name if top_country else "—" }}</strong>
+          <div class="kpi-foot"><span class="trend trend-neutral" id="an-top-country-clicks">{{ (top_country.clicks ~ " clicks") if top_country else "No data" }}</span></div>
         </div>
 
         <div class="kpi-card">
@@ -490,8 +513,8 @@
             </span>
             <span class="kpi-label">Top Source</span>
           </div>
-          <strong class="kpi-value kpi-value-sm">{{ top_ref.name if top_ref else "—" }}</strong>
-          <div class="kpi-foot"><span class="trend trend-neutral">{{ (top_ref.clicks ~ " clicks") if top_ref else "No data" }}</span></div>
+          <strong class="kpi-value kpi-value-sm" id="an-top-source">{{ top_ref.name if top_ref else "—" }}</strong>
+          <div class="kpi-foot"><span class="trend trend-neutral" id="an-top-source-clicks">{{ (top_ref.clicks ~ " clicks") if top_ref else "No data" }}</span></div>
         </div>
       </section>
 
@@ -550,8 +573,15 @@
             </div>
           </div>
 
-          <form class="create-form create-form-lg" method="post" action="/create">
+          <div class="notice-slot" data-notice-slot="create_create">
+            {% for m in get_flashed_messages(category_filter=['create_create']) %}
+            {{ render_toast(m, compact=True) }}
+            {% endfor %}
+          </div>
+
+          <form class="create-form create-form-lg" method="post" action="/create" data-async-form="create_create">
             <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="source" value="create">
             <div class="field">
               <label for="create-url-input">Destination URL</label>
               <input id="create-url-input" type="url" name="url" placeholder="https://example.com/very/long/page" required autocomplete="off">
@@ -578,7 +608,7 @@
                 </svg>
                 Create short link
               </button>
-              <button class="btn btn-soft-outline" type="button" data-view-switch="links">View all links ({{ total_links }})</button>
+              <button class="btn btn-soft-outline" type="button" data-view-switch="links" id="create-view-all-btn">View all links ({{ total_links }})</button>
             </div>
           </form>
         </section>
@@ -601,6 +631,7 @@
               <span>Latest created</span>
               <button type="button" class="details-link-btn" data-view-switch="links">All →</button>
             </div>
+            <div id="guide-latest-list">
             {% for r in rows[:3] %}
             {% set short = request.host_url ~ r.code %}
             <div class="guide-recent-item">
@@ -610,6 +641,7 @@
             {% else %}
             <p class="mini-empty">No links created yet.</p>
             {% endfor %}
+            </div>
           </div>
         </aside>
       </div>
@@ -624,7 +656,7 @@
             <span class="count-pill" id="all-links-count">{{ total_links }}</span>
           </div>
           <div class="chart-head-actions">
-            <span class="card-sub">Full library · {{ total_clicks }} total click{% if total_clicks != 1 %}s{% endif %}</span>
+            <span class="card-sub" id="all-links-sub">Full library · {{ total_clicks }} total click{% if total_clicks != 1 %}s{% endif %}</span>
             <button type="button" class="btn btn-primary btn-sm" data-view-switch="create">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="12" y1="5" x2="12" y2="19"/>
@@ -633,6 +665,11 @@
               Create Link
             </button>
           </div>
+        </div>
+        <div class="notice-slot" data-notice-slot="delete_links">
+          {% for m in get_flashed_messages(category_filter=['delete_links']) %}
+          {{ render_toast(m, compact=True) }}
+          {% endfor %}
         </div>
 
         <div class="table-scroll" tabindex="0" aria-label="All shortened links">
@@ -645,7 +682,7 @@
                 <th class="col-actions">Actions</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody id="all-links-tbody">
               {% for r in rows %}
               {% set short = request.host_url ~ r.code %}
               <tr class="all-link-row" data-search="{{ (r.code ~ ' ' ~ r.url)|lower }}">
@@ -666,6 +703,7 @@
                     <a class="act-btn act-open" href="{{ short }}" target="_blank" rel="noopener noreferrer" title="Open in new tab">Open</a>
                     <form method="post" action="/delete/{{ r.code }}" data-delete-form>
                       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                      <input type="hidden" name="source" value="links">
                       <button type="submit" class="act-btn act-del" data-delete-btn title="Delete link">
                         <span data-label>Delete</span>
                       </button>
@@ -711,7 +749,8 @@
         </svg>
       </button>
     </div>
-    <form class="form-stack" method="post" action="/clear-stats">
+    <form class="form-stack" method="post" action="/clear-stats" data-async-form="clear_stats">
+      <div class="notice-slot" data-notice-slot="clear_stats_modal"></div>
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       <div class="field">
         <label for="clear-pass-input">Admin password</label>

@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --workers 1 --threads 8
+    startCommand: gunicorn app:app --workers 1 --threads 32
     healthCheckPath: /health
     envVars:
       - key: FIREBASE_DB_URL

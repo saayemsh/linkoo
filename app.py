@@ -5,7 +5,8 @@ from urllib.request import Request, urlopen
 
 import firebase_admin
 from firebase_admin import credentials, db
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask_sock import Sock
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 
@@ -307,11 +308,194 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Strict",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     MAX_CONTENT_LENGTH=16 * 1024,
+    SOCK_SERVER_OPTIONS={"ping_interval": 25},
 )
+sock = Sock(app)
 
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{3,32}$")
-RESERVED = {"login", "logout", "health", "create", "delete", "clear-stats", "static"}
+RESERVED = {"login", "logout", "health", "create", "delete", "clear-stats", "static", "ws"}
 failures = {}  # ip -> times of failed logins
+
+
+def fetch_dashboard_data():
+    """Fetch fresh links, click timeline, and breakdown analytics from Firebase."""
+    data = links.order_by_child("created").limit_to_last(100).get() or {}
+    rows = [{"code": k, **v} for k, v in reversed(list(data.items()))]
+    meta = analytics_meta.get() or {}
+    if meta.get("demo"):
+        click_log.delete()
+        analytics_meta.delete()
+    today = datetime.now(timezone.utc).date()
+    start_y, start_m = _shift_month(today.year, today.month, -11)
+    start_key = f"{start_y:04d}-{start_m:02d}-01"
+    raw_log = click_log.order_by_key().start_at(start_key).get() or {}
+    analytics = build_analytics(raw_log)
+    raw_stats = stats_ref.get() or {}
+    raw_meta = stats_meta_ref.get() or {}
+    breakdown = build_breakdown(raw_stats, raw_meta)
+    return rows, analytics, breakdown
+
+
+def build_snapshot_payload(host_url, host, rows=None, analytics=None, breakdown=None):
+    """Build a JSON-serializable real-time snapshot for WebSocket clients."""
+    if rows is None or analytics is None or breakdown is None:
+        rows, analytics, breakdown = fetch_dashboard_data()
+    total_links = len(rows)
+    total_clicks = sum(int(r.get("clicks", 0) or 0) for r in rows)
+    avg_clicks = round(total_clicks / total_links, 1) if total_links > 0 else 0.0
+    days = analytics.get("day") or []
+    today_clicks = int(days[-1]["value"]) if days else 0
+    today_label = days[-1]["label"] if days else "Today"
+
+    norm_rows = []
+    for r in rows:
+        code = str(r.get("code", ""))
+        norm_rows.append({
+            "code": code,
+            "url": str(r.get("url", "")),
+            "clicks": int(r.get("clicks", 0) or 0),
+            "short": f"{host_url}{code}",
+            "host": host,
+        })
+
+    top_sorted = sorted(norm_rows, key=lambda x: (-x["clicks"], x["code"]))[:4]
+    max_top = top_sorted[0]["clicks"] if top_sorted and top_sorted[0]["clicks"] > 0 else 1
+    top_links = [
+        {**t, "pct": round((t["clicks"] / max_top) * 100) if t["clicks"] > 0 else 0}
+        for t in top_sorted
+    ]
+
+    return {
+        "type": "snapshot",
+        "rows": norm_rows,
+        "top_links": top_links,
+        "analytics": analytics,
+        "breakdown": breakdown,
+        "summary": {
+            "total_links": total_links,
+            "total_clicks": total_clicks,
+            "unique_clicks": int(breakdown.get("unique", 0) or 0),
+            "avg_clicks": f"{avg_clicks:.1f}",
+            "today_clicks": today_clicks,
+            "today_label": today_label,
+        },
+        "ts": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+class LiveHub:
+    """Thread-safe, event-driven WebSocket broadcaster backed by Firebase listeners."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._clients = {}  # ws -> (host_url, host)
+        self._timer = None
+        self._streams_started = False
+        self._streams = []
+
+    def register(self, ws, host_url, host):
+        with self._lock:
+            self._clients[ws] = (host_url, host)
+        self.ensure_streams()
+
+    def unregister(self, ws):
+        with self._lock:
+            self._clients.pop(ws, None)
+
+    def has_clients(self):
+        with self._lock:
+            return bool(self._clients)
+
+    def ensure_streams(self):
+        with self._lock:
+            if self._streams_started:
+                return
+            self._streams_started = True
+
+        def _attach(ref):
+            ready = {"init": True}
+
+            def _on_event(_event):
+                if ready["init"]:
+                    ready["init"] = False
+                    return
+                if self.has_clients():
+                    self.schedule_broadcast(0.15)
+
+            try:
+                stream = ref.listen(_on_event)
+                with self._lock:
+                    self._streams.append(stream)
+            except Exception:
+                with self._lock:
+                    self._streams_started = False
+
+        threading.Thread(
+            target=lambda: [_attach(r) for r in (links, click_log, stats_ref, stats_meta_ref)],
+            daemon=True,
+        ).start()
+
+    def schedule_broadcast(self, delay=0.12):
+        with self._lock:
+            if not self._clients:
+                return
+            if self._timer is not None:
+                self._timer.cancel()
+            timer = threading.Timer(delay, self._broadcast_now)
+            timer.daemon = True
+            self._timer = timer
+            timer.start()
+
+    def _broadcast_now(self):
+        with self._lock:
+            self._timer = None
+            targets = list(self._clients.items())
+        if not targets:
+            return
+        try:
+            rows, analytics, breakdown = fetch_dashboard_data()
+        except Exception:
+            return
+
+        cache = {}
+        dead = []
+        for ws, (host_url, host) in targets:
+            key = (host_url, host)
+            if key not in cache:
+                cache[key] = json.dumps(
+                    build_snapshot_payload(host_url, host, rows, analytics, breakdown)
+                )
+            try:
+                ws.send(cache[key])
+            except Exception:
+                dead.append(ws)
+
+        if dead:
+            with self._lock:
+                for ws in dead:
+                    self._clients.pop(ws, None)
+
+
+hub = LiveHub()
+
+
+def _wants_json():
+    return (
+        request.headers.get("X-Requested-With") == "fetch"
+        or "application/json" in (request.headers.get("Accept") or "")
+    )
+
+
+def _valid_ws_origin():
+    origin = request.headers.get("Origin")
+    if not origin:
+        return True
+    try:
+        origin_host = (urlparse(origin).netloc or "").lower()
+        req_host = (request.host or "").lower()
+        return origin_host == req_host
+    except Exception:
+        return False
 
 
 def csrf_token():
@@ -334,7 +518,7 @@ def check_csrf():
 @app.after_request
 def security_headers(resp):
     resp.headers["Content-Security-Policy"] = (
-        "default-src 'none'; script-src 'self'; form-action 'self'; "
+        "default-src 'none'; script-src 'self'; connect-src 'self' ws: wss:; form-action 'self'; "
         "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
         "frame-ancestors 'none'; base-uri 'none'")
     resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -355,22 +539,44 @@ def home():
     rows = []
     analytics = None
     breakdown = None
+    initial_view = "overview"
     if session.get("admin"):
-        data = links.order_by_child("created").limit_to_last(100).get() or {}
-        rows = [{"code": k, **v} for k, v in reversed(list(data.items()))]
-        meta = analytics_meta.get() or {}
-        if meta.get("demo"):
-            click_log.delete()
-            analytics_meta.delete()
-        today = datetime.now(timezone.utc).date()
-        start_y, start_m = _shift_month(today.year, today.month, -11)
-        start_key = f"{start_y:04d}-{start_m:02d}-01"
-        raw_log = click_log.order_by_key().start_at(start_key).get() or {}
-        analytics = build_analytics(raw_log)
-        raw_stats = stats_ref.get() or {}
-        raw_meta = stats_meta_ref.get() or {}
-        breakdown = build_breakdown(raw_stats, raw_meta)
-    return render_template("index.html", admin=session.get("admin"), rows=rows, analytics=analytics, breakdown=breakdown)
+        initial_view = session.pop("active_view", "overview")
+        if initial_view not in ("overview", "analytics", "create", "links"):
+            initial_view = "overview"
+        rows, analytics, breakdown = fetch_dashboard_data()
+    return render_template(
+        "index.html",
+        admin=session.get("admin"),
+        rows=rows,
+        analytics=analytics,
+        breakdown=breakdown,
+        initial_view=initial_view,
+    )
+
+
+@sock.route("/ws")
+def ws_live(ws):
+    if not session.get("admin") or not _valid_ws_origin():
+        try:
+            ws.close(1008, "Unauthorized")
+        except Exception:
+            pass
+        return
+
+    host_url = request.host_url
+    host = request.host
+    hub.register(ws, host_url, host)
+    try:
+        ws.send(json.dumps(build_snapshot_payload(host_url, host)))
+        while True:
+            msg = ws.receive()
+            if msg is None:
+                break
+    except Exception:
+        pass
+    finally:
+        hub.unregister(ws)
 
 
 @app.post("/login")
@@ -405,13 +611,19 @@ def logout():
 @app.post("/create")
 def create():
     require_admin()
+    source = request.form.get("source", "overview")
+    if source not in ("overview", "create"):
+        source = "overview"
+    category = f"create_{source}"
+
     target = request.form.get("url", "").strip()
     custom = request.form.get("code", "").strip()
     parts = urlparse(target)
+    ok = False
     if parts.scheme not in ("http", "https") or not parts.netloc or len(target) > 2048:
-        flash("Enter a full link that starts with http:// or https://")
+        message = "Enter a full link that starts with http:// or https://"
     elif custom and (not CODE_RE.match(custom) or custom.lower() in RESERVED):
-        flash("Custom name: 3-32 letters, numbers, - or _ (not a reserved word).")
+        message = "Custom name: 3-32 letters, numbers, - or _ (not a reserved word)."
     else:
         alphabet = string.ascii_letters + string.digits
         code = custom or "".join(secrets.choice(alphabet) for _ in range(7))
@@ -422,18 +634,38 @@ def create():
 
         try:
             links.child(code).transaction(put)
-            flash(f"Created: {request.host_url}{code}")
+            ok = True
+            message = f"Created: {request.host_url}{code}"
+            hub.schedule_broadcast(0.05)
         except Taken:
-            flash("That name is taken. Try another.")
+            message = "That name is taken. Try another."
+
+    if _wants_json():
+        return jsonify({"ok": ok, "message": message, "category": category}), (200 if ok else 400)
+    session["active_view"] = source
+    flash(message, category)
     return redirect(url_for("home"))
 
 
 @app.post("/delete/<code>")
 def delete(code):
     require_admin()
+    source = request.form.get("source", "overview")
+    if source not in ("overview", "links"):
+        source = "overview"
+    category = f"delete_{source}"
+    message = "Invalid link code."
+    ok = False
     if CODE_RE.match(code):
         links.child(code).delete()
-        flash("Deleted.")
+        ok = True
+        message = "Deleted."
+        hub.schedule_broadcast(0.05)
+
+    if _wants_json():
+        return jsonify({"ok": ok, "message": message, "category": category}), (200 if ok else 400)
+    session["active_view"] = source
+    flash(message, category)
     return redirect(url_for("home"))
 
 
@@ -442,8 +674,9 @@ def clear_stats():
     require_admin()
     ip, now = request.remote_addr, time.time()
     recent = [t for t in failures.get(ip, []) if now - t < 900]
+    ok = False
     if len(recent) >= 5:
-        flash("Too many attempts. Try again in 15 minutes.")
+        message = "Too many attempts. Try again in 15 minutes."
     elif secrets.compare_digest(request.form.get("password", "").encode(), ADMIN_PASSWORD.encode()):
         failures.pop(ip, None)
         click_log.delete()
@@ -455,11 +688,17 @@ def clear_stats():
         if all_links:
             updates = {f"{code}/clicks": 0 for code in all_links.keys()}
             links.update(updates)
-        flash("Statistics cleared.")
+        ok = True
+        message = "Statistics cleared."
+        hub.schedule_broadcast(0.05)
     else:
         failures[ip] = recent + [now]
         time.sleep(1)
-        flash("Wrong password. Statistics were not cleared.")
+        message = "Wrong password. Statistics were not cleared."
+
+    if _wants_json():
+        return jsonify({"ok": ok, "message": message, "category": "clear_stats"}), (200 if ok else 403)
+    flash(message)
     return redirect(url_for("home"))
 
 
@@ -476,6 +715,7 @@ def go(code):
     ts_label = now_utc.strftime("%Y-%m-%d %H:%M UTC")
     ref.update({"clicks": {".sv": {"increment": 1}}})
     click_log.update({day_key: {".sv": {"increment": 1}}})
+    hub.schedule_broadcast(0.1)
 
     visitor_ip = request.headers.get("CF-Connecting-IP") or request.remote_addr or ""
     header_country = (
@@ -487,9 +727,10 @@ def go(code):
     )
     ua = request.headers.get("User-Agent", "")
     ref_header = request.headers.get("Referer", "")
-    threading.Thread(
-        target=_record_click_details,
-        args=(visitor_ip.strip(), header_country, ua, ref_header, ts_label),
-        daemon=True,
-    ).start()
+
+    def _track_and_push():
+        _record_click_details(visitor_ip.strip(), header_country, ua, ref_header, ts_label)
+        hub.schedule_broadcast(0.08)
+
+    threading.Thread(target=_track_and_push, daemon=True).start()
     return redirect(data["url"], code=302)

@@ -1,3 +1,81 @@
+// CSRF helper for dynamically rendered forms (WebSocket updates)
+const getCsrfToken = () =>
+  document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+
+const createEl = (tag, className, text) => {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+};
+
+const createSvgIcon = (paths, size = 15, strokeWidth = 2.2) => {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", String(strokeWidth));
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of paths) {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      node.setAttribute(k, String(v));
+    }
+    svg.appendChild(node);
+  }
+  return svg;
+};
+
+// Inline toast renderer targeted to the exact section where an action happened
+const showNotice = (slotName, message, compact = true) => {
+  const slot = document.querySelector(`[data-notice-slot="${slotName}"]`);
+  if (!slot) return;
+  slot.textContent = "";
+
+  const isSuccess = String(message).startsWith("Created:");
+  const isInfo = message === "Deleted." || message === "Statistics cleared.";
+  const variant = isSuccess ? "toast-success" : isInfo ? "toast-neutral" : "toast-error";
+
+  const toast = createEl("div", `toast${compact ? " toast-inline" : ""} ${variant}`);
+  toast.setAttribute("role", "status");
+
+  const iconPaths = isSuccess
+    ? [
+        ["path", { d: "M22 11.08V12a10 10 0 1 1-5.93-9.14" }],
+        ["polyline", { points: "22 4 12 14.01 9 11.01" }],
+      ]
+    : [
+        ["circle", { cx: "12", cy: "12", r: "10" }],
+        ["line", { x1: "12", y1: "8", x2: "12", y2: "12" }],
+        ["line", { x1: "12", y1: "16", x2: "12.01", y2: "16" }],
+      ];
+
+  toast.appendChild(createSvgIcon(iconPaths, 15, 2.2));
+  toast.appendChild(createEl("span", "toast-text", String(message)));
+
+  const closeBtn = createEl("button", "toast-close");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("data-dismiss-toast", "");
+  closeBtn.setAttribute("aria-label", "Dismiss message");
+  closeBtn.appendChild(
+    createSvgIcon(
+      [
+        ["line", { x1: "18", y1: "6", x2: "6", y2: "18" }],
+        ["line", { x1: "6", y1: "6", x2: "18", y2: "18" }],
+      ],
+      14,
+      2.2
+    )
+  );
+  toast.appendChild(closeBtn);
+  slot.appendChild(toast);
+};
+
 // View switcher (Overview / Analytics / Create Link / Your Links)
 const viewPanes = {
   overview: document.getElementById("view-overview"),
@@ -15,7 +93,10 @@ const pageTitleEl = document.getElementById("page-title");
 let activeView = "overview";
 
 const switchView = (viewName) => {
-  const next = Object.prototype.hasOwnProperty.call(viewPanes, viewName) && viewPanes[viewName] ? viewName : "overview";
+  const next =
+    Object.prototype.hasOwnProperty.call(viewPanes, viewName) && viewPanes[viewName]
+      ? viewName
+      : "overview";
   activeView = next;
   for (const [key, el] of Object.entries(viewPanes)) {
     if (el) el.classList.toggle("is-hidden", key !== activeView);
@@ -41,20 +122,25 @@ const switchView = (viewName) => {
   }
 };
 
+// Restore the view where the last server-rendered form action happened
+const initialView = document.body.dataset.initialView;
+if (initialView && initialView !== "overview") {
+  switchView(initialView);
+}
+
 // Live short URL slug preview on dedicated Create Link page
 const slugPreviewInput = document.querySelector("[data-slug-preview-input]");
 const slugPreviewOutput = document.getElementById("slug-preview-output");
-if (slugPreviewInput && slugPreviewOutput) {
+const resetSlugPreview = () => {
+  if (!slugPreviewOutput) return;
   const baseHost = slugPreviewOutput.dataset.host || "/";
-  slugPreviewInput.addEventListener("input", () => {
-    const clean = slugPreviewInput.value.trim().replace(/[^A-Za-z0-9_-]/g, "");
-    slugPreviewOutput.textContent = "";
-    slugPreviewOutput.appendChild(document.createTextNode(baseHost));
-    const slugSpan = document.createElement("span");
-    slugSpan.className = "preview-slug";
-    slugSpan.textContent = clean || "random7";
-    slugPreviewOutput.appendChild(slugSpan);
-  });
+  const clean = (slugPreviewInput?.value || "").trim().replace(/[^A-Za-z0-9_-]/g, "");
+  slugPreviewOutput.textContent = "";
+  slugPreviewOutput.appendChild(document.createTextNode(baseHost));
+  slugPreviewOutput.appendChild(createEl("span", "preview-slug", clean || "random7"));
+};
+if (slugPreviewInput && slugPreviewOutput) {
+  slugPreviewInput.addEventListener("input", resetSlugPreview);
 }
 
 // Copy short link, dismiss toast, nav view switch
@@ -71,17 +157,11 @@ document.addEventListener("click", async (e) => {
     return;
   }
 
-  // Sidebar navigation quick-focus
   const navBtn = e.target.closest("[data-nav-target]");
   if (navBtn) {
     if (activeView !== "overview") switchView("overview");
     const targetId = navBtn.dataset.navTarget;
     const targetEl = document.getElementById(targetId);
-    if (navBtn.classList.contains("nav-item")) {
-      for (const item of document.querySelectorAll(".nav-item")) {
-        item.classList.toggle("is-active", item === navBtn);
-      }
-    }
     if (targetEl) {
       targetEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
       if (targetId === "url-input") targetEl.focus();
@@ -108,43 +188,26 @@ document.addEventListener("click", async (e) => {
   }, 1500);
 });
 
-// Two-step inline delete confirmation
-document.addEventListener("submit", (e) => {
-  const form = e.target.closest("[data-delete-form]");
-  if (!form) return;
-
-  const btn = form.querySelector("[data-delete-btn]");
-  const label = btn?.querySelector("[data-label]");
-  if (!btn || btn.dataset.confirmed === "true") return;
-
-  e.preventDefault();
-  btn.dataset.confirmed = "true";
-  btn.classList.add("is-confirming");
-  if (label) label.textContent = "Sure?";
-
-  clearTimeout(btn._confirmTimer);
-  btn._confirmTimer = setTimeout(() => {
-    btn.dataset.confirmed = "false";
-    btn.classList.remove("is-confirming");
-    if (label) label.textContent = "Delete";
-  }, 3000);
-});
-
 // Custom HTML Modal for Clear Statistics (admin password required)
 const clearModal = document.getElementById("clear-stats-modal");
 const clearPassInput = document.getElementById("clear-pass-input");
 
+const closeClearModal = () => {
+  if (!clearModal) return;
+  clearModal.classList.add("is-hidden");
+  const modalSlot = clearModal.querySelector('[data-notice-slot="clear_stats_modal"]');
+  if (modalSlot) modalSlot.textContent = "";
+};
+
 if (clearModal) {
   const openClearModal = () => {
     clearModal.classList.remove("is-hidden");
+    const modalSlot = clearModal.querySelector('[data-notice-slot="clear_stats_modal"]');
+    if (modalSlot) modalSlot.textContent = "";
     if (clearPassInput) {
       clearPassInput.value = "";
       setTimeout(() => clearPassInput.focus(), 20);
     }
-  };
-
-  const closeClearModal = () => {
-    clearModal.classList.add("is-hidden");
   };
 
   document.addEventListener("click", (e) => {
@@ -162,58 +225,130 @@ if (clearModal) {
   });
 }
 
-// Instant client-side search filter for table rows
+// Unified submit handler: two-step Delete confirm + zero-refresh async form actions
+document.addEventListener("submit", async (e) => {
+  const deleteForm = e.target.closest("[data-delete-form]");
+  if (deleteForm) {
+    const btn = deleteForm.querySelector("[data-delete-btn]");
+    const label = btn?.querySelector("[data-label]");
+    if (!btn) return;
+    if (btn.dataset.confirmed !== "true") {
+      e.preventDefault();
+      btn.dataset.confirmed = "true";
+      btn.classList.add("is-confirming");
+      if (label) label.textContent = "Sure?";
+      clearTimeout(btn._confirmTimer);
+      btn._confirmTimer = setTimeout(() => {
+        btn.dataset.confirmed = "false";
+        btn.classList.remove("is-confirming");
+        if (label) label.textContent = "Delete";
+      }, 3000);
+      return;
+    }
+
+    e.preventDefault();
+    btn.disabled = true;
+    const source = deleteForm.querySelector('input[name="source"]')?.value || "overview";
+    try {
+      const resp = await fetch(deleteForm.action, {
+        method: "POST",
+        body: new FormData(deleteForm),
+        headers: { "X-Requested-With": "fetch", Accept: "application/json" },
+        credentials: "same-origin",
+      });
+      const data = await resp.json();
+      showNotice(data.category || `delete_${source}`, data.message || "Done.", true);
+    } catch {
+      showNotice(`delete_${source}`, "Network error. Please try again.", true);
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+
+  const asyncForm = e.target.closest("[data-async-form]");
+  if (!asyncForm) return;
+
+  e.preventDefault();
+  const kind = asyncForm.dataset.asyncForm;
+  const submitBtn = asyncForm.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const resp = await fetch(asyncForm.action, {
+      method: "POST",
+      body: new FormData(asyncForm),
+      headers: { "X-Requested-With": "fetch", Accept: "application/json" },
+      credentials: "same-origin",
+    });
+    const data = await resp.json();
+
+    if (kind === "clear_stats") {
+      if (data.ok) {
+        closeClearModal();
+        showNotice("clear_stats", data.message || "Statistics cleared.", false);
+      } else {
+        showNotice("clear_stats_modal", data.message || "Wrong password.", true);
+        if (clearPassInput) {
+          clearPassInput.value = "";
+          clearPassInput.focus();
+        }
+      }
+      return;
+    }
+
+    showNotice(data.category || kind, data.message || "Done.", true);
+    if (data.ok) {
+      asyncForm.reset();
+      if (kind === "create_create") resetSlugPreview();
+    }
+  } catch {
+    const fallbackSlot = kind === "clear_stats" ? "clear_stats_modal" : kind;
+    showNotice(fallbackSlot, "Network error. Please try again.", true);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+});
+
+// Client-side search filter (supports dynamically updated rows from WebSocket)
 const searchInput = document.getElementById("link-search");
-if (searchInput) {
-  const rows = Array.from(document.querySelectorAll(".link-row"));
-  const countPill = document.getElementById("visible-count");
-  const emptyRow = document.getElementById("search-empty");
-  const allRows = Array.from(document.querySelectorAll(".all-link-row"));
-  const allCountPill = document.getElementById("all-links-count");
-  const allEmptyRow = document.getElementById("all-search-empty");
+const applySearchFilters = () => {
+  const query = (searchInput?.value || "").trim().toLowerCase();
 
-  const applyFilter = () => {
-    const query = searchInput.value.trim().toLowerCase();
+  const filterTable = (rowSelector, countId, emptyId) => {
+    const rows = Array.from(document.querySelectorAll(rowSelector));
     let visible = 0;
-
     for (const row of rows) {
       const match = !query || (row.dataset.search || "").includes(query);
       row.classList.toggle("is-hidden", !match);
       if (match) visible += 1;
     }
-
-    if (countPill) {
-      countPill.textContent = query ? `${visible} / ${rows.length}` : String(rows.length);
+    const pill = document.getElementById(countId);
+    if (pill) {
+      pill.textContent = query ? `${visible} / ${rows.length}` : String(rows.length);
     }
+    const emptyRow = document.getElementById(emptyId);
     if (emptyRow) {
       emptyRow.classList.toggle("is-hidden", visible > 0 || rows.length === 0);
     }
-
-    let allVisible = 0;
-    for (const row of allRows) {
-      const match = !query || (row.dataset.search || "").includes(query);
-      row.classList.toggle("is-hidden", !match);
-      if (match) allVisible += 1;
-    }
-    if (allCountPill) {
-      allCountPill.textContent = query ? `${allVisible} / ${allRows.length}` : String(allRows.length);
-    }
-    if (allEmptyRow) {
-      allEmptyRow.classList.toggle("is-hidden", allVisible > 0 || allRows.length === 0);
-    }
-
-    if (typeof window._renderBreakdown === "function") {
-      window._renderBreakdown();
-    }
   };
 
-  searchInput.addEventListener("input", applyFilter);
+  filterTable(".link-row", "visible-count", "search-empty");
+  filterTable(".all-link-row", "all-links-count", "all-search-empty");
+
+  if (typeof window._renderBreakdown === "function") {
+    window._renderBreakdown();
+  }
+};
+
+if (searchInput) {
+  searchInput.addEventListener("input", applySearchFilters);
 }
 
 // Analytics Details Engine (Country / Referrer / Device / Browser / OS)
 const viewAnalytics = viewPanes.analytics;
+let breakdownData = { unique: 0, dimensions: {} };
 if (viewAnalytics) {
-  let breakdownData = { unique: 0, dimensions: {} };
   try {
     breakdownData = JSON.parse(viewAnalytics.dataset.breakdown || "{}");
   } catch {
@@ -235,26 +370,17 @@ if (viewAnalytics) {
   let sortKey = "clicks";
   let sortDir = "desc";
 
-  const makeEl = (tag, className, text) => {
-    const el = document.createElement(tag);
-    if (className) el.className = className;
-    if (text !== undefined) el.textContent = text;
-    return el;
-  };
-
   const renderBreakdown = () => {
     if (!tbody) return;
     const query = (searchInput?.value || "").trim().toLowerCase();
     const rawRows = (breakdownData.dimensions && breakdownData.dimensions[activeDim]) || [];
-    let list = rawRows.filter((r) => !query || String(r.name || "").toLowerCase().includes(query));
+    const list = rawRows.filter((r) => !query || String(r.name || "").toLowerCase().includes(query));
 
     list.sort((a, b) => {
-      let cmp = 0;
-      if (sortKey === "name") {
-        cmp = String(a.name).localeCompare(String(b.name));
-      } else {
-        cmp = (Number(a[sortKey]) || 0) - (Number(b[sortKey]) || 0);
-      }
+      const cmp =
+        sortKey === "name"
+          ? String(a.name).localeCompare(String(b.name))
+          : (Number(a[sortKey]) || 0) - (Number(b[sortKey]) || 0);
       return sortDir === "asc" ? cmp : -cmp;
     });
 
@@ -267,8 +393,8 @@ if (viewAnalytics) {
 
     tbody.textContent = "";
     if (!list.length) {
-      const tr = makeEl("tr");
-      const td = makeEl(
+      const tr = createEl("tr");
+      const td = createEl(
         "td",
         "table-empty",
         query
@@ -282,29 +408,25 @@ if (viewAnalytics) {
     }
 
     for (const r of list) {
-      const tr = makeEl("tr");
+      const tr = createEl("tr");
 
-      // Name cell
-      const tdName = makeEl("td", "col-dim-name");
-      tdName.appendChild(makeEl("span", "dim-name-text", r.name));
+      const tdName = createEl("td", "col-dim-name");
+      tdName.appendChild(createEl("span", "dim-name-text", r.name));
       tr.appendChild(tdName);
 
-      // Clicks cell
-      const tdClicks = makeEl("td", "col-num");
-      tdClicks.appendChild(makeEl("span", "status-pill", String(r.clicks)));
+      const tdClicks = createEl("td", "col-num");
+      tdClicks.appendChild(createEl("span", "status-pill", String(r.clicks)));
       tr.appendChild(tdClicks);
 
-      // Unique Clicks cell
-      const tdUnique = makeEl("td", "col-num");
-      tdUnique.appendChild(makeEl("span", "unique-pill", String(r.unique)));
+      const tdUnique = createEl("td", "col-num");
+      tdUnique.appendChild(createEl("span", "unique-pill", String(r.unique)));
       tr.appendChild(tdUnique);
 
-      // Share cell
-      const tdShare = makeEl("td", "col-share");
-      const wrap = makeEl("div", "share-cell");
-      wrap.appendChild(makeEl("span", "share-pct", `${Number(r.share || 0).toFixed(1)}%`));
-      const track = makeEl("div", "progress-track share-bar");
-      const prog = makeEl("progress", "progress-bar");
+      const tdShare = createEl("td", "col-share");
+      const wrap = createEl("div", "share-cell");
+      wrap.appendChild(createEl("span", "share-pct", `${Number(r.share || 0).toFixed(1)}%`));
+      const track = createEl("div", "progress-track share-bar");
+      const prog = createEl("progress", "progress-bar");
       prog.value = Math.min(100, Math.max(0, Number(r.share || 0)));
       prog.max = 100;
       track.appendChild(prog);
@@ -312,8 +434,7 @@ if (viewAnalytics) {
       tdShare.appendChild(wrap);
       tr.appendChild(tdShare);
 
-      // Last Click cell
-      tr.appendChild(makeEl("td", "col-last", r.last || "—"));
+      tr.appendChild(createEl("td", "col-last", r.last || "—"));
       tbody.appendChild(tr);
     }
   };
@@ -355,9 +476,10 @@ const chartTooltip = document.getElementById("chart-tooltip");
 const analyticsSummary = document.getElementById("analytics-summary");
 const kpiPeriodValue = document.getElementById("kpi-period-value");
 const kpiPeriodTag = document.getElementById("kpi-period-tag");
+let analyticsData = { day: [], week: [], month: [] };
+let activeRange = "day";
 
 if (analyticsCard && chartWrap) {
-  let analyticsData = { day: [], week: [], month: [] };
   try {
     analyticsData = JSON.parse(analyticsCard.dataset.analytics || "{}");
   } catch {
@@ -391,8 +513,6 @@ if (analyticsCard && chartWrap) {
     }
     return d;
   };
-
-  let activeRange = "day";
 
   const hideTooltip = (crosshair, activeDot) => {
     if (chartTooltip) chartTooltip.classList.add("is-hidden");
@@ -445,17 +565,10 @@ if (analyticsCard && chartWrap) {
     defs.appendChild(grad);
     svg.appendChild(defs);
 
-    // 4 subtle horizontal gridlines
     for (let i = 0; i <= 3; i += 1) {
       const tick = (maxVal / 3) * i;
       const y = baselineY - (tick / maxVal) * plotH;
-      svg.appendChild(svgEl("line", {
-        class: "chart-grid",
-        x1: padLeft,
-        y1: y,
-        x2: width - padRight,
-        y2: y,
-      }));
+      svg.appendChild(svgEl("line", { class: "chart-grid", x1: padLeft, y1: y, x2: width - padRight, y2: y }));
       const label = svgEl("text", {
         class: "chart-axis-text",
         x: padLeft - 7,
@@ -582,8 +695,7 @@ if (analyticsCard && chartWrap) {
       btn.classList.toggle("is-active", isActive);
       btn.setAttribute("aria-selected", String(isActive));
     }
-    window._redrawLinkooChart = () => renderChart(activeRange);
-  renderChart(activeRange);
+    renderChart(activeRange);
   });
 
   window._redrawLinkooChart = () => renderChart(activeRange);
@@ -593,4 +705,383 @@ if (analyticsCard && chartWrap) {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => renderChart(activeRange), 120);
   });
+}
+
+// ---------- Real-Time WebSocket Engine (zero polling, zero poke/ping) ----------
+const liveBadge = document.getElementById("live-status");
+const liveText = document.getElementById("live-status-text");
+
+const setLiveStatus = (state, text) => {
+  if (!liveBadge || !liveText) return;
+  liveBadge.classList.remove("is-live", "is-connecting", "is-offline");
+  liveBadge.classList.add(`is-${state}`);
+  liveText.textContent = text;
+};
+
+const setTextPulse = (id, value, titleText) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const next = String(value);
+  const changed = el.textContent !== next;
+  el.textContent = next;
+  if (titleText !== undefined) el.title = titleText;
+  if (changed) {
+    const card = el.closest(".kpi-card");
+    if (card) {
+      card.classList.add("is-updated");
+      clearTimeout(card._pulseTimer);
+      card._pulseTimer = setTimeout(() => card.classList.remove("is-updated"), 700);
+    }
+  }
+};
+
+const buildLinkRow = (r, rowClass, source) => {
+  const tr = createEl("tr", rowClass);
+  tr.dataset.search = `${r.code} ${r.url}`.toLowerCase();
+
+  const tdShort = createEl("td", "cell-short");
+  const shortA = createEl("a", "short-link");
+  shortA.href = r.short;
+  shortA.target = "_blank";
+  shortA.rel = "noopener noreferrer";
+  shortA.title = r.short;
+  shortA.appendChild(createEl("span", "short-domain", `${r.host}/`));
+  shortA.appendChild(document.createTextNode(r.code));
+  tdShort.appendChild(shortA);
+  tr.appendChild(tdShort);
+
+  const tdDest = createEl("td", "cell-dest");
+  const destA = createEl("a", "dest-link", r.url);
+  destA.href = r.url;
+  destA.target = "_blank";
+  destA.rel = "noopener noreferrer";
+  destA.title = r.url;
+  tdDest.appendChild(destA);
+  tr.appendChild(tdDest);
+
+  const tdClicks = createEl("td", "col-clicks");
+  tdClicks.appendChild(createEl("span", "status-pill", String(r.clicks)));
+  tr.appendChild(tdClicks);
+
+  const tdAct = createEl("td", "col-actions");
+  const wrap = createEl("div", "row-actions");
+
+  const copyBtn = createEl("button", "act-btn act-copy");
+  copyBtn.type = "button";
+  copyBtn.dataset.copy = r.short;
+  copyBtn.title = "Copy short link";
+  const copyLbl = createEl("span", "", "Copy");
+  copyLbl.setAttribute("data-label", "");
+  copyBtn.appendChild(copyLbl);
+  wrap.appendChild(copyBtn);
+
+  const openA = createEl("a", "act-btn act-open", "Open");
+  openA.href = r.short;
+  openA.target = "_blank";
+  openA.rel = "noopener noreferrer";
+  openA.title = "Open in new tab";
+  wrap.appendChild(openA);
+
+  const form = createEl("form");
+  form.method = "post";
+  form.action = `/delete/${encodeURIComponent(r.code)}`;
+  form.setAttribute("data-delete-form", "");
+
+  const csrfInput = createEl("input");
+  csrfInput.type = "hidden";
+  csrfInput.name = "csrf";
+  csrfInput.value = getCsrfToken();
+  form.appendChild(csrfInput);
+
+  const srcInput = createEl("input");
+  srcInput.type = "hidden";
+  srcInput.name = "source";
+  srcInput.value = source;
+  form.appendChild(srcInput);
+
+  const delBtn = createEl("button", "act-btn act-del");
+  delBtn.type = "submit";
+  delBtn.setAttribute("data-delete-btn", "");
+  delBtn.title = "Delete link";
+  const delLbl = createEl("span", "", "Delete");
+  delLbl.setAttribute("data-label", "");
+  delBtn.appendChild(delLbl);
+  form.appendChild(delBtn);
+
+  wrap.appendChild(form);
+  tdAct.appendChild(wrap);
+  tr.appendChild(tdAct);
+  return tr;
+};
+
+const renderLinksTableBody = (tbodyId, rows, rowClass, source, emptyId, emptyText) => {
+  const tbody = document.getElementById(tbodyId);
+  if (!tbody) return;
+  tbody.textContent = "";
+
+  if (!rows.length) {
+    const tr = createEl("tr");
+    const td = createEl("td", "table-empty", emptyText);
+    td.colSpan = 4;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  } else {
+    for (const r of rows) {
+      tbody.appendChild(buildLinkRow(r, rowClass, source));
+    }
+  }
+
+  const emptySearchTr = createEl("tr", "is-hidden");
+  emptySearchTr.id = emptyId;
+  const emptySearchTd = createEl("td", "table-empty", "No links match your search.");
+  emptySearchTd.colSpan = 4;
+  emptySearchTr.appendChild(emptySearchTd);
+  tbody.appendChild(emptySearchTr);
+};
+
+const renderTopLinks = (topLinks) => {
+  const container = document.getElementById("top-links-list");
+  if (!container) return;
+  container.textContent = "";
+
+  if (!topLinks.length) {
+    container.appendChild(createEl("p", "mini-empty", "Create a link to see top performers here."));
+    return;
+  }
+
+  topLinks.forEach((t, idx) => {
+    const item = createEl("div", "top-item");
+    const meta = createEl("div", "top-meta");
+
+    const slugA = createEl("a", "top-slug", `${t.host}/${t.code}`);
+    slugA.href = t.short;
+    slugA.target = "_blank";
+    slugA.rel = "noopener noreferrer";
+    slugA.title = t.short;
+    meta.appendChild(slugA);
+
+    meta.appendChild(createEl("span", "top-count", String(t.clicks)));
+    item.appendChild(meta);
+
+    const track = createEl("div", "progress-track");
+    const prog = createEl("progress", `progress-bar bar-${idx + 1}`);
+    prog.value = Math.min(100, Math.max(0, Number(t.pct || 0)));
+    prog.max = 100;
+    prog.textContent = `${prog.value}%`;
+    track.appendChild(prog);
+    item.appendChild(track);
+
+    container.appendChild(item);
+  });
+};
+
+const renderLatestGuide = (rows) => {
+  const container = document.getElementById("guide-latest-list");
+  if (!container) return;
+  container.textContent = "";
+  const latest = rows.slice(0, 3);
+  if (!latest.length) {
+    container.appendChild(createEl("p", "mini-empty", "No links created yet."));
+    return;
+  }
+  for (const r of latest) {
+    const item = createEl("div", "guide-recent-item");
+    const a = createEl("a", "short-link");
+    a.href = r.short;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.title = r.short;
+    a.appendChild(createEl("span", "short-domain", `${r.host}/`));
+    a.appendChild(document.createTextNode(r.code));
+    item.appendChild(a);
+
+    const copyBtn = createEl("button", "act-btn act-copy");
+    copyBtn.type = "button";
+    copyBtn.dataset.copy = r.short;
+    const lbl = createEl("span", "", "Copy");
+    lbl.setAttribute("data-label", "");
+    copyBtn.appendChild(lbl);
+    item.appendChild(copyBtn);
+
+    container.appendChild(item);
+  }
+};
+
+let lastSnapshotSignature = "";
+
+const applySnapshot = (snap) => {
+  if (!snap || snap.type !== "snapshot") return;
+
+  const signature = JSON.stringify({
+    s: snap.summary,
+    r: snap.rows,
+    a: snap.analytics,
+    b: snap.breakdown,
+  });
+  if (signature === lastSnapshotSignature) return;
+  lastSnapshotSignature = signature;
+
+  const s = snap.summary || {};
+  const b = snap.breakdown || { unique: 0, dimensions: {} };
+  const rows = Array.isArray(snap.rows) ? snap.rows : [];
+  const topLinks = Array.isArray(snap.top_links) ? snap.top_links : [];
+  const countries = (b.dimensions && b.dimensions.country) || [];
+  const referrers = (b.dimensions && b.dimensions.referrer) || [];
+  const topCountry = countries[0] || null;
+  const topRef = referrers[0] || null;
+
+  // Overview KPIs
+  setTextPulse("kpi-total-links", s.total_links ?? 0);
+  setTextPulse("kpi-total-clicks", s.total_clicks ?? 0);
+  setTextPulse("kpi-unique-badge", `${s.unique_clicks ?? 0} unique`);
+  setTextPulse("kpi-avg-clicks", s.avg_clicks ?? "0.0");
+  setTextPulse("kpi-today-clicks", s.today_clicks ?? 0);
+  setTextPulse("kpi-today-label", s.today_label || "Today");
+  setTextPulse("kpi-top-country", topCountry ? topCountry.name : "—", topCountry ? topCountry.name : "No data");
+  setTextPulse(
+    "kpi-top-country-clicks",
+    topCountry ? `${topCountry.clicks} click${topCountry.clicks === 1 ? "" : "s"}` : "0 clicks"
+  );
+  setTextPulse("kpi-top-country-share", topCountry ? `${topCountry.share}% share` : "No data");
+
+  // Analytics View KPIs
+  setTextPulse("an-total-clicks", s.total_clicks ?? 0);
+  setTextPulse("an-unique-clicks", b.unique ?? 0);
+  setTextPulse("an-top-country", topCountry ? topCountry.name : "—");
+  setTextPulse("an-top-country-clicks", topCountry ? `${topCountry.clicks} clicks` : "No data");
+  setTextPulse("an-top-source", topRef ? topRef.name : "—");
+  setTextPulse("an-top-source-clicks", topRef ? `${topRef.clicks} clicks` : "No data");
+
+  // Create Link & Your Links metadata
+  const viewAllBtn = document.getElementById("create-view-all-btn");
+  if (viewAllBtn) viewAllBtn.textContent = `View all links (${s.total_links ?? 0})`;
+  const allSub = document.getElementById("all-links-sub");
+  if (allSub) {
+    const tc = Number(s.total_clicks ?? 0);
+    allSub.textContent = `Full library · ${tc} total click${tc === 1 ? "" : "s"}`;
+  }
+
+  // Chart & breakdown state
+  if (snap.analytics) {
+    analyticsData = snap.analytics;
+    if (typeof window._redrawLinkooChart === "function") {
+      window._redrawLinkooChart();
+    }
+  }
+  breakdownData = b;
+  if (typeof window._renderBreakdown === "function") {
+    window._renderBreakdown();
+  }
+
+  // Lists & tables
+  renderTopLinks(topLinks);
+  renderLatestGuide(rows);
+  renderLinksTableBody(
+    "recent-links-tbody",
+    rows,
+    "link-row",
+    "overview",
+    "search-empty",
+    "No links yet. Use Create Short Link above to make your first one."
+  );
+  renderLinksTableBody(
+    "all-links-tbody",
+    rows,
+    "all-link-row",
+    "links",
+    "all-search-empty",
+    "No links yet. Click Create Link above to make your first one."
+  );
+
+  // Re-apply active search filter seamlessly
+  applySearchFilters();
+};
+
+if (document.body.classList.contains("is-dashboard") && "WebSocket" in window) {
+  let ws = null;
+  let retryDelay = 1000;
+  let retryTimer = null;
+  let intentionallyClosed = false;
+
+  const connect = () => {
+    if (intentionallyClosed) return;
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+
+    const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${scheme}//${window.location.host}/ws`;
+    setLiveStatus("connecting", "Connecting");
+
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+
+    ws.addEventListener("open", () => {
+      retryDelay = 1000;
+      setLiveStatus("live", "Live");
+    });
+
+    ws.addEventListener("message", (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        applySnapshot(payload);
+      } catch {
+        // Ignore malformed frames
+      }
+    });
+
+    ws.addEventListener("close", (event) => {
+      ws = null;
+      if (intentionallyClosed) return;
+      // 1008 = Unauthorized (session expired)
+      if (event.code === 1008) {
+        setLiveStatus("offline", "Signed out");
+        return;
+      }
+      scheduleReconnect();
+    });
+
+    ws.addEventListener("error", () => {
+      // onclose handles cleanup and backoff reconnect
+    });
+  };
+
+  const scheduleReconnect = () => {
+    if (intentionallyClosed || retryTimer) return;
+    const jitter = Math.floor(Math.random() * 400);
+    const delay = Math.min(15000, retryDelay) + jitter;
+    setLiveStatus("connecting", "Reconnecting");
+    retryTimer = setTimeout(connect, delay);
+    retryDelay = Math.min(15000, retryDelay * 2);
+  };
+
+  window.addEventListener("online", () => {
+    if (!ws || ws.readyState === WebSocket.CLOSED) {
+      retryDelay = 1000;
+      connect();
+    }
+  });
+
+  window.addEventListener("offline", () => {
+    setLiveStatus("offline", "Offline");
+  });
+
+  window.addEventListener("pagehide", () => {
+    intentionallyClosed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    if (ws) {
+      try {
+        ws.close(1000, "Page closed");
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  connect();
 }
