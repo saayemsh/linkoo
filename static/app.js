@@ -1,16 +1,27 @@
-// View switcher (Overview <-> Analytics Details Engine)
-const viewOverview = document.getElementById("view-overview");
-const viewAnalytics = document.getElementById("view-analytics");
+// View switcher (Overview / Analytics / Create Link / Your Links)
+const viewPanes = {
+  overview: document.getElementById("view-overview"),
+  analytics: document.getElementById("view-analytics"),
+  create: document.getElementById("view-create"),
+  links: document.getElementById("view-links"),
+};
+const viewTitles = {
+  overview: "Dashboard",
+  analytics: "Click Analytics",
+  create: "Create Link",
+  links: "Your Links",
+};
 const pageTitleEl = document.getElementById("page-title");
 let activeView = "overview";
 
 const switchView = (viewName) => {
-  if (!viewOverview || !viewAnalytics) return;
-  activeView = viewName === "analytics" ? "analytics" : "overview";
-  viewOverview.classList.toggle("is-hidden", activeView !== "overview");
-  viewAnalytics.classList.toggle("is-hidden", activeView !== "analytics");
+  const next = Object.prototype.hasOwnProperty.call(viewPanes, viewName) && viewPanes[viewName] ? viewName : "overview";
+  activeView = next;
+  for (const [key, el] of Object.entries(viewPanes)) {
+    if (el) el.classList.toggle("is-hidden", key !== activeView);
+  }
   if (pageTitleEl) {
-    pageTitleEl.textContent = activeView === "analytics" ? "Click Analytics" : "Dashboard";
+    pageTitleEl.textContent = viewTitles[activeView] || "Dashboard";
   }
   for (const btn of document.querySelectorAll("[data-view-switch]")) {
     const match = btn.dataset.viewSwitch === activeView;
@@ -24,7 +35,27 @@ const switchView = (viewName) => {
   if (activeView === "analytics" && typeof window._renderBreakdown === "function") {
     window._renderBreakdown();
   }
+  if (activeView === "create") {
+    const input = document.getElementById("create-url-input");
+    if (input) setTimeout(() => input.focus(), 20);
+  }
 };
+
+// Live short URL slug preview on dedicated Create Link page
+const slugPreviewInput = document.querySelector("[data-slug-preview-input]");
+const slugPreviewOutput = document.getElementById("slug-preview-output");
+if (slugPreviewInput && slugPreviewOutput) {
+  const baseHost = slugPreviewOutput.dataset.host || "/";
+  slugPreviewInput.addEventListener("input", () => {
+    const clean = slugPreviewInput.value.trim().replace(/[^A-Za-z0-9_-]/g, "");
+    slugPreviewOutput.textContent = "";
+    slugPreviewOutput.appendChild(document.createTextNode(baseHost));
+    const slugSpan = document.createElement("span");
+    slugSpan.className = "preview-slug";
+    slugSpan.textContent = clean || "random7";
+    slugPreviewOutput.appendChild(slugSpan);
+  });
+}
 
 // Copy short link, dismiss toast, nav view switch
 document.addEventListener("click", async (e) => {
@@ -137,6 +168,9 @@ if (searchInput) {
   const rows = Array.from(document.querySelectorAll(".link-row"));
   const countPill = document.getElementById("visible-count");
   const emptyRow = document.getElementById("search-empty");
+  const allRows = Array.from(document.querySelectorAll(".all-link-row"));
+  const allCountPill = document.getElementById("all-links-count");
+  const allEmptyRow = document.getElementById("all-search-empty");
 
   const applyFilter = () => {
     const query = searchInput.value.trim().toLowerCase();
@@ -154,6 +188,20 @@ if (searchInput) {
     if (emptyRow) {
       emptyRow.classList.toggle("is-hidden", visible > 0 || rows.length === 0);
     }
+
+    let allVisible = 0;
+    for (const row of allRows) {
+      const match = !query || (row.dataset.search || "").includes(query);
+      row.classList.toggle("is-hidden", !match);
+      if (match) allVisible += 1;
+    }
+    if (allCountPill) {
+      allCountPill.textContent = query ? `${allVisible} / ${allRows.length}` : String(allRows.length);
+    }
+    if (allEmptyRow) {
+      allEmptyRow.classList.toggle("is-hidden", allVisible > 0 || allRows.length === 0);
+    }
+
     if (typeof window._renderBreakdown === "function") {
       window._renderBreakdown();
     }
@@ -163,6 +211,7 @@ if (searchInput) {
 }
 
 // Analytics Details Engine (Country / Referrer / Device / Browser / OS)
+const viewAnalytics = viewPanes.analytics;
 if (viewAnalytics) {
   let breakdownData = { unique: 0, dimensions: {} };
   try {

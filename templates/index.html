@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=14">
-<script src="/static/app.js?v=7" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=16">
+<script src="/static/app.js?v=8" defer></script>
 </head>
 <body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}">
 
@@ -62,6 +62,8 @@
 {% set max_link_clicks = (top_links[0].clicks if top_links and top_links[0].clicks > 0 else 1) %}
 {% set top_country = breakdown.dimensions.country[0] if breakdown.dimensions.country else None %}
 {% set top_ref = breakdown.dimensions.referrer[0] if breakdown.dimensions.referrer else None %}
+{% set today_clicks = analytics.day[-1].value if analytics and analytics.day else 0 %}
+{% set today_label = analytics.day[-1].label if analytics and analytics.day else "Today" %}
 
 <div class="app-frame">
   <!-- Left Navigation Sidebar -->
@@ -89,7 +91,7 @@
         </svg>
         Analytics
       </button>
-      <button type="button" class="nav-item" data-nav-target="create-section">
+      <button type="button" class="nav-item" data-view-switch="create">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9"/>
           <line x1="12" y1="8" x2="12" y2="16"/>
@@ -97,7 +99,7 @@
         </svg>
         Create Link
       </button>
-      <button type="button" class="nav-item" data-nav-target="links-section">
+      <button type="button" class="nav-item" data-view-switch="links">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
           <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
@@ -116,7 +118,7 @@
       </div>
       <strong>Linkoo Studio</strong>
       <p>Fast short links with real-time click analytics.</p>
-      <button type="button" class="promo-btn" data-nav-target="url-input">New short link</button>
+      <button type="button" class="promo-btn" data-view-switch="create">New short link</button>
     </div>
   </aside>
 
@@ -129,6 +131,8 @@
         <div class="mobile-view-switch" role="tablist" aria-label="View switch">
           <button type="button" class="m-tab is-active" data-view-switch="overview">Overview</button>
           <button type="button" class="m-tab" data-view-switch="analytics">Analytics</button>
+          <button type="button" class="m-tab" data-view-switch="create">Create</button>
+          <button type="button" class="m-tab" data-view-switch="links">Links</button>
         </div>
       </div>
 
@@ -263,6 +267,22 @@
         </div>
         <strong class="kpi-value kpi-value-sm" title="{{ top_country.name if top_country else 'No data' }}">{{ top_country.name if top_country else "—" }}</strong>
         <div class="kpi-foot"><span class="trend trend-up">{{ (top_country.clicks ~ " click" ~ ("s" if top_country.clicks != 1 else "")) if top_country else "0 clicks" }}</span> <span class="trend-note">{{ (top_country.share ~ "% share") if top_country else "No data" }}</span></div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+              <line x1="16" y1="2" x2="16" y2="6"/>
+              <line x1="8" y1="2" x2="8" y2="6"/>
+              <line x1="3" y1="10" x2="21" y2="10"/>
+            </svg>
+          </span>
+          <span class="kpi-label">Today's Clicks</span>
+        </div>
+        <strong class="kpi-value">{{ today_clicks }}</strong>
+        <div class="kpi-foot"><span class="trend trend-up">{{ today_label }}</span> <span class="trend-note">UTC today</span></div>
       </div>
     </section>
 
@@ -512,6 +532,154 @@
             <tbody id="breakdown-tbody">
               <tr>
                 <td colspan="5" class="table-empty">No detailed click data yet. Open any short link to record Country, Referrer, Device, Browser, and OS breakdowns.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- Dedicated Create Link View (Overview shortcut remains unchanged) -->
+    <div class="view-pane is-hidden" id="view-create">
+      <div class="create-page-grid">
+        <section class="card create-page-card" aria-labelledby="create-page-heading">
+          <div class="card-head">
+            <div>
+              <h2 id="create-page-heading" class="card-title">Create a new short link</h2>
+              <span class="card-sub">Shorten any long URL with an optional custom slug and automatic click tracking.</span>
+            </div>
+          </div>
+
+          <form class="create-form create-form-lg" method="post" action="/create">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <div class="field">
+              <label for="create-url-input">Destination URL</label>
+              <input id="create-url-input" type="url" name="url" placeholder="https://example.com/very/long/page" required autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="create-code-input">Custom slug <span class="opt">Optional</span></label>
+              <div class="slug-group">
+                <span class="slug-prefix" title="{{ request.host }}">{{ request.host }}/</span>
+                <input id="create-code-input" name="code" placeholder="my-campaign" maxlength="32" autocomplete="off" spellcheck="false" data-slug-preview-input>
+              </div>
+              <span class="field-hint">3–32 letters, numbers, hyphens (-), or underscores (_). Leave blank for an auto-generated code.</span>
+            </div>
+
+            <div class="preview-box">
+              <span class="preview-label">Short link preview</span>
+              <span class="preview-url" id="slug-preview-output" data-host="{{ request.host_url }}">{{ request.host_url }}<span class="preview-slug">random7</span></span>
+            </div>
+
+            <div class="create-page-actions">
+              <button class="btn btn-primary" type="submit">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19"/>
+                  <line x1="5" y1="12" x2="19" y2="12"/>
+                </svg>
+                Create short link
+              </button>
+              <button class="btn btn-soft-outline" type="button" data-view-switch="links">View all links ({{ total_links }})</button>
+            </div>
+          </form>
+        </section>
+
+        <aside class="card create-guide-card" aria-label="Link guidelines">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Quick Guidelines</h2>
+              <span class="card-sub">Keep your links clean and reliable</span>
+            </div>
+          </div>
+          <ul class="guide-list">
+            <li><strong>Valid protocols:</strong> Use full links starting with <code>https://</code> or <code>http://</code>.</li>
+            <li><strong>Slug rules:</strong> 3–32 characters using letters, numbers, <code>-</code>, or <code>_</code>.</li>
+            <li><strong>Reserved names:</strong> Words like <code>login</code>, <code>logout</code>, <code>create</code>, <code>delete</code>, <code>clear-stats</code>, and <code>health</code> cannot be used.</li>
+            <li><strong>Analytics included:</strong> Every redirect automatically tracks total clicks, unique visitors, country, referrer, device, browser, and OS.</li>
+          </ul>
+          <div class="guide-mini-recent">
+            <div class="guide-mini-head">
+              <span>Latest created</span>
+              <button type="button" class="details-link-btn" data-view-switch="links">All →</button>
+            </div>
+            {% for r in rows[:3] %}
+            {% set short = request.host_url ~ r.code %}
+            <div class="guide-recent-item">
+              <a class="short-link" href="{{ short }}" target="_blank" rel="noopener noreferrer" title="{{ short }}"><span class="short-domain">{{ request.host }}/</span>{{ r.code }}</a>
+              <button type="button" class="act-btn act-copy" data-copy="{{ short }}"><span data-label>Copy</span></button>
+            </div>
+            {% else %}
+            <p class="mini-empty">No links created yet.</p>
+            {% endfor %}
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- Dedicated Your Links View (Dashboard Recent Links table remains unchanged) -->
+    <div class="view-pane is-hidden" id="view-links">
+      <section class="card all-links-card" aria-labelledby="all-links-heading">
+        <div class="card-head details-head">
+          <div class="table-title-wrap">
+            <h2 id="all-links-heading" class="card-title">Your Links</h2>
+            <span class="count-pill" id="all-links-count">{{ total_links }}</span>
+          </div>
+          <div class="chart-head-actions">
+            <span class="card-sub">Full library · {{ total_clicks }} total click{% if total_clicks != 1 %}s{% endif %}</span>
+            <button type="button" class="btn btn-primary btn-sm" data-view-switch="create">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              Create Link
+            </button>
+          </div>
+        </div>
+
+        <div class="table-scroll" tabindex="0" aria-label="All shortened links">
+          <table class="links-table all-links-table">
+            <thead>
+              <tr>
+                <th>Short Link</th>
+                <th>Destination</th>
+                <th class="col-clicks">Clicks</th>
+                <th class="col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for r in rows %}
+              {% set short = request.host_url ~ r.code %}
+              <tr class="all-link-row" data-search="{{ (r.code ~ ' ' ~ r.url)|lower }}">
+                <td class="cell-short">
+                  <a class="short-link" href="{{ short }}" target="_blank" rel="noopener noreferrer" title="{{ short }}"><span class="short-domain">{{ request.host }}/</span>{{ r.code }}</a>
+                </td>
+                <td class="cell-dest">
+                  <a class="dest-link" href="{{ r.url }}" target="_blank" rel="noopener noreferrer" title="{{ r.url }}">{{ r.url }}</a>
+                </td>
+                <td class="col-clicks">
+                  <span class="status-pill">{{ r.clicks }}</span>
+                </td>
+                <td class="col-actions">
+                  <div class="row-actions">
+                    <button type="button" class="act-btn act-copy" data-copy="{{ short }}" title="Copy short link">
+                      <span data-label>Copy</span>
+                    </button>
+                    <a class="act-btn act-open" href="{{ short }}" target="_blank" rel="noopener noreferrer" title="Open in new tab">Open</a>
+                    <form method="post" action="/delete/{{ r.code }}" data-delete-form>
+                      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                      <button type="submit" class="act-btn act-del" data-delete-btn title="Delete link">
+                        <span data-label>Delete</span>
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+              {% else %}
+              <tr>
+                <td colspan="4" class="table-empty">No links yet. Click <strong>Create Link</strong> above to make your first one.</td>
+              </tr>
+              {% endfor %}
+              <tr class="is-hidden" id="all-search-empty">
+                <td colspan="4" class="table-empty">No links match your search.</td>
               </tr>
             </tbody>
           </table>
