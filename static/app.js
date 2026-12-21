@@ -1,4 +1,32 @@
-// Copy short link & dismiss toast
+// View switcher (Overview <-> Analytics Details Engine)
+const viewOverview = document.getElementById("view-overview");
+const viewAnalytics = document.getElementById("view-analytics");
+const pageTitleEl = document.getElementById("page-title");
+let activeView = "overview";
+
+const switchView = (viewName) => {
+  if (!viewOverview || !viewAnalytics) return;
+  activeView = viewName === "analytics" ? "analytics" : "overview";
+  viewOverview.classList.toggle("is-hidden", activeView !== "overview");
+  viewAnalytics.classList.toggle("is-hidden", activeView !== "analytics");
+  if (pageTitleEl) {
+    pageTitleEl.textContent = activeView === "analytics" ? "Click Analytics" : "Dashboard";
+  }
+  for (const btn of document.querySelectorAll("[data-view-switch]")) {
+    const match = btn.dataset.viewSwitch === activeView;
+    if (btn.classList.contains("nav-item") || btn.classList.contains("m-tab")) {
+      btn.classList.toggle("is-active", match);
+    }
+  }
+  if (activeView === "overview" && typeof window._redrawLinkooChart === "function") {
+    requestAnimationFrame(() => window._redrawLinkooChart());
+  }
+  if (activeView === "analytics" && typeof window._renderBreakdown === "function") {
+    window._renderBreakdown();
+  }
+};
+
+// Copy short link, dismiss toast, nav view switch
 document.addEventListener("click", async (e) => {
   const dismissBtn = e.target.closest("[data-dismiss-toast]");
   if (dismissBtn) {
@@ -6,9 +34,16 @@ document.addEventListener("click", async (e) => {
     return;
   }
 
+  const viewBtn = e.target.closest("[data-view-switch]");
+  if (viewBtn) {
+    switchView(viewBtn.dataset.viewSwitch);
+    return;
+  }
+
   // Sidebar navigation quick-focus
   const navBtn = e.target.closest("[data-nav-target]");
   if (navBtn) {
+    if (activeView !== "overview") switchView("overview");
     const targetId = navBtn.dataset.navTarget;
     const targetEl = document.getElementById(targetId);
     if (navBtn.classList.contains("nav-item")) {
@@ -119,9 +154,149 @@ if (searchInput) {
     if (emptyRow) {
       emptyRow.classList.toggle("is-hidden", visible > 0 || rows.length === 0);
     }
+    if (typeof window._renderBreakdown === "function") {
+      window._renderBreakdown();
+    }
   };
 
   searchInput.addEventListener("input", applyFilter);
+}
+
+// Analytics Details Engine (Country / Referrer / Device / Browser / OS)
+if (viewAnalytics) {
+  let breakdownData = { unique: 0, dimensions: {} };
+  try {
+    breakdownData = JSON.parse(viewAnalytics.dataset.breakdown || "{}");
+  } catch {
+    breakdownData = { unique: 0, dimensions: {} };
+  }
+
+  const dimLabels = {
+    country: "Country",
+    referrer: "Referrer",
+    device: "Device",
+    browser: "Browser",
+    os: "OS",
+  };
+
+  const tbody = document.getElementById("breakdown-tbody");
+  const countPill = document.getElementById("breakdown-count");
+  const colLabel = document.getElementById("dim-col-label");
+  let activeDim = "country";
+  let sortKey = "clicks";
+  let sortDir = "desc";
+
+  const makeEl = (tag, className, text) => {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+
+  const renderBreakdown = () => {
+    if (!tbody) return;
+    const query = (searchInput?.value || "").trim().toLowerCase();
+    const rawRows = (breakdownData.dimensions && breakdownData.dimensions[activeDim]) || [];
+    let list = rawRows.filter((r) => !query || String(r.name || "").toLowerCase().includes(query));
+
+    list.sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === "name") {
+        cmp = String(a.name).localeCompare(String(b.name));
+      } else {
+        cmp = (Number(a[sortKey]) || 0) - (Number(b[sortKey]) || 0);
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+
+    if (colLabel) colLabel.textContent = dimLabels[activeDim] || "Source";
+    if (countPill) countPill.textContent = query ? `${list.length} / ${rawRows.length}` : String(rawRows.length);
+
+    for (const arrow of viewAnalytics.querySelectorAll("[data-arrow]")) {
+      arrow.textContent = arrow.dataset.arrow === sortKey ? (sortDir === "asc" ? "↑" : "↓") : "";
+    }
+
+    tbody.textContent = "";
+    if (!list.length) {
+      const tr = makeEl("tr");
+      const td = makeEl(
+        "td",
+        "table-empty",
+        query
+          ? "No entries match your search."
+          : "No detailed click data yet. Open any short link to record Country, Referrer, Device, Browser, and OS breakdowns."
+      );
+      td.colSpan = 5;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    for (const r of list) {
+      const tr = makeEl("tr");
+
+      // Name cell
+      const tdName = makeEl("td", "col-dim-name");
+      tdName.appendChild(makeEl("span", "dim-name-text", r.name));
+      tr.appendChild(tdName);
+
+      // Clicks cell
+      const tdClicks = makeEl("td", "col-num");
+      tdClicks.appendChild(makeEl("span", "status-pill", String(r.clicks)));
+      tr.appendChild(tdClicks);
+
+      // Unique Clicks cell
+      const tdUnique = makeEl("td", "col-num");
+      tdUnique.appendChild(makeEl("span", "unique-pill", String(r.unique)));
+      tr.appendChild(tdUnique);
+
+      // Share cell
+      const tdShare = makeEl("td", "col-share");
+      const wrap = makeEl("div", "share-cell");
+      wrap.appendChild(makeEl("span", "share-pct", `${Number(r.share || 0).toFixed(1)}%`));
+      const track = makeEl("div", "progress-track share-bar");
+      const prog = makeEl("progress", "progress-bar");
+      prog.value = Math.min(100, Math.max(0, Number(r.share || 0)));
+      prog.max = 100;
+      track.appendChild(prog);
+      wrap.appendChild(track);
+      tdShare.appendChild(wrap);
+      tr.appendChild(tdShare);
+
+      // Last Click cell
+      tr.appendChild(makeEl("td", "col-last", r.last || "—"));
+      tbody.appendChild(tr);
+    }
+  };
+
+  viewAnalytics.addEventListener("click", (e) => {
+    const dimBtn = e.target.closest("[data-dim]");
+    if (dimBtn) {
+      activeDim = dimBtn.dataset.dim;
+      for (const b of viewAnalytics.querySelectorAll("[data-dim]")) {
+        const match = b === dimBtn;
+        b.classList.toggle("is-active", match);
+        b.setAttribute("aria-selected", String(match));
+      }
+      renderBreakdown();
+      return;
+    }
+
+    const sortBtn = e.target.closest("[data-sort]");
+    if (sortBtn) {
+      const key = sortBtn.dataset.sort;
+      if (sortKey === key) {
+        sortDir = sortDir === "desc" ? "asc" : "desc";
+      } else {
+        sortKey = key;
+        sortDir = key === "name" ? "asc" : "desc";
+      }
+      renderBreakdown();
+    }
+  });
+
+  window._renderBreakdown = renderBreakdown;
+  renderBreakdown();
 }
 
 // Click Analytics Smooth Area + Line Spline Chart (Day / Week / Month)
@@ -358,9 +533,11 @@ if (analyticsCard && chartWrap) {
       btn.classList.toggle("is-active", isActive);
       btn.setAttribute("aria-selected", String(isActive));
     }
-    renderChart(activeRange);
+    window._redrawLinkooChart = () => renderChart(activeRange);
+  renderChart(activeRange);
   });
 
+  window._redrawLinkooChart = () => renderChart(activeRange);
   renderChart(activeRange);
   let resizeTimer;
   window.addEventListener("resize", () => {

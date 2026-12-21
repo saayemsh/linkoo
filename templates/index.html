@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=12">
-<script src="/static/app.js?v=6" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=13">
+<script src="/static/app.js?v=7" defer></script>
 </head>
 <body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}">
 
@@ -75,13 +75,13 @@
     </a>
 
     <nav class="nav-list">
-      <button type="button" class="nav-item is-active" data-nav-target="kpi-section">
+      <button type="button" class="nav-item is-active" data-view-switch="overview">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>
         </svg>
         Overview
       </button>
-      <button type="button" class="nav-item" data-nav-target="analytics-section">
+      <button type="button" class="nav-item" data-view-switch="analytics">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
         </svg>
@@ -123,7 +123,11 @@
     <!-- Top Header -->
     <header class="topbar">
       <div class="topbar-left">
-        <h1 class="page-title">Dashboard</h1>
+        <h1 class="page-title" id="page-title">Dashboard</h1>
+        <div class="mobile-view-switch" role="tablist" aria-label="View switch">
+          <button type="button" class="m-tab is-active" data-view-switch="overview">Overview</button>
+          <button type="button" class="m-tab" data-view-switch="analytics">Analytics</button>
+        </div>
       </div>
 
       <div class="topbar-right">
@@ -183,6 +187,8 @@
     </div>
     {% endfor %}
 
+    <!-- Overview View -->
+    <div class="view-pane" id="view-overview">
     <!-- Row 1: 4 KPI Stat Cards -->
     <section class="kpi-row" id="kpi-section" aria-label="Key metrics">
       <div class="kpi-card">
@@ -211,7 +217,7 @@
           <span class="kpi-label">Total Clicks</span>
         </div>
         <strong class="kpi-value">{{ total_clicks }}</strong>
-        <div class="kpi-foot"><span class="trend trend-up">All time</span> <span class="trend-note">Across links</span></div>
+        <div class="kpi-foot"><span class="trend trend-up">{{ breakdown.unique }} unique</span> <span class="trend-note">All time</span></div>
       </div>
 
       <div class="kpi-card">
@@ -251,10 +257,13 @@
             <h2 class="card-title">Clicks Overview</h2>
             <span class="card-sub" id="analytics-summary">Last 14 days</span>
           </div>
-          <div class="range-tabs" role="tablist" aria-label="Analytics range">
-            <button type="button" class="range-tab is-active" role="tab" aria-selected="true" data-range="day">Day</button>
-            <button type="button" class="range-tab" role="tab" aria-selected="false" data-range="week">Week</button>
-            <button type="button" class="range-tab" role="tab" aria-selected="false" data-range="month">Month</button>
+          <div class="chart-head-actions">
+            <div class="range-tabs" role="tablist" aria-label="Analytics range">
+              <button type="button" class="range-tab is-active" role="tab" aria-selected="true" data-range="day">Day</button>
+              <button type="button" class="range-tab" role="tab" aria-selected="false" data-range="week">Week</button>
+              <button type="button" class="range-tab" role="tab" aria-selected="false" data-range="month">Month</button>
+            </div>
+            <button type="button" class="details-link-btn" data-view-switch="analytics">Details →</button>
           </div>
         </div>
         <div class="chart-wrap" id="analytics-chart">
@@ -380,6 +389,120 @@
         </div>
       </div>
     </section>
+    </div>
+
+    <!-- Analytics Details Engine View (Adsterra-style breakdowns, no payment metrics) -->
+    <div class="view-pane is-hidden" id="view-analytics" data-breakdown='{{ breakdown|tojson }}'>
+      {% set top_country = breakdown.dimensions.country[0] if breakdown.dimensions.country else None %}
+      {% set top_ref = breakdown.dimensions.referrer[0] if breakdown.dimensions.referrer else None %}
+      <section class="kpi-row" aria-label="Click source summary">
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 3h6v6"/>
+                <path d="M10 14L21 3"/>
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+              </svg>
+            </span>
+            <span class="kpi-label">Total Clicks</span>
+          </div>
+          <strong class="kpi-value">{{ total_clicks }}</strong>
+          <div class="kpi-foot"><span class="trend trend-up">All links</span> <span class="trend-note">Tracked redirects</span></div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                <circle cx="9" cy="7" r="4"/>
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+              </svg>
+            </span>
+            <span class="kpi-label">Unique Clicks</span>
+          </div>
+          <strong class="kpi-value">{{ breakdown.unique }}</strong>
+          <div class="kpi-foot"><span class="trend trend-up">Distinct</span> <span class="trend-note">Hashed visitors</span></div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="2" y1="12" x2="22" y2="12"/>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+              </svg>
+            </span>
+            <span class="kpi-label">Top Country</span>
+          </div>
+          <strong class="kpi-value kpi-value-sm">{{ top_country.name if top_country else "—" }}</strong>
+          <div class="kpi-foot"><span class="trend trend-neutral">{{ (top_country.clicks ~ " clicks") if top_country else "No data" }}</span></div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="18" cy="5" r="3"/>
+                <circle cx="6" cy="12" r="3"/>
+                <circle cx="18" cy="19" r="3"/>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+              </svg>
+            </span>
+            <span class="kpi-label">Top Source</span>
+          </div>
+          <strong class="kpi-value kpi-value-sm">{{ top_ref.name if top_ref else "—" }}</strong>
+          <div class="kpi-foot"><span class="trend trend-neutral">{{ (top_ref.clicks ~ " clicks") if top_ref else "No data" }}</span></div>
+        </div>
+      </section>
+
+      <section class="card details-card" aria-labelledby="details-title">
+        <div class="card-head details-head">
+          <div class="table-title-wrap">
+            <h2 id="details-title" class="card-title">Click Source Breakdown</h2>
+            <span class="count-pill" id="breakdown-count">0</span>
+          </div>
+          <div class="range-tabs dim-tabs" role="tablist" aria-label="Breakdown dimension">
+            <button type="button" class="range-tab is-active" role="tab" aria-selected="true" data-dim="country">Country</button>
+            <button type="button" class="range-tab" role="tab" aria-selected="false" data-dim="referrer">Referrer</button>
+            <button type="button" class="range-tab" role="tab" aria-selected="false" data-dim="device">Device</button>
+            <button type="button" class="range-tab" role="tab" aria-selected="false" data-dim="browser">Browser</button>
+            <button type="button" class="range-tab" role="tab" aria-selected="false" data-dim="os">OS</button>
+          </div>
+        </div>
+
+        <div class="table-scroll" tabindex="0" aria-label="Click source details table">
+          <table class="links-table details-table">
+            <thead>
+              <tr>
+                <th class="col-dim-name">
+                  <button type="button" class="sort-btn" data-sort="name"><span id="dim-col-label">Country</span> <span class="sort-arrow" data-arrow="name"></span></button>
+                </th>
+                <th class="col-num">
+                  <button type="button" class="sort-btn" data-sort="clicks">Clicks <span class="sort-arrow" data-arrow="clicks">↓</span></button>
+                </th>
+                <th class="col-num">
+                  <button type="button" class="sort-btn" data-sort="unique">Unique Clicks <span class="sort-arrow" data-arrow="unique"></span></button>
+                </th>
+                <th class="col-share">
+                  <button type="button" class="sort-btn" data-sort="share">Share <span class="sort-arrow" data-arrow="share"></span></button>
+                </th>
+                <th class="col-last">Last Click</th>
+              </tr>
+            </thead>
+            <tbody id="breakdown-tbody">
+              <tr>
+                <td colspan="5" class="table-empty">No detailed click data yet. Open any short link to record Country, Referrer, Device, Browser, and OS breakdowns.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   </div>
 </div>
 

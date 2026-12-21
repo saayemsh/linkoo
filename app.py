@@ -1,6 +1,7 @@
-import base64, json, os, re, secrets, string, time
+import base64, hashlib, ipaddress, json, os, re, secrets, string, threading, time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 import firebase_admin
 from firebase_admin import credentials, db
@@ -29,6 +30,206 @@ firebase_admin.initialize_app(
 links = db.reference("links")
 click_log = db.reference("click_log")
 analytics_meta = db.reference("analytics_meta")
+stats_ref = db.reference("stats")
+stats_meta_ref = db.reference("stats_meta")
+seen_visitors_ref = db.reference("seen_visitors")
+
+_geo_cache = {}
+_geo_lock = threading.Lock()
+_SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9_-]")
+_COUNTRY_NAMES = {
+    "BD": "Bangladesh", "IN": "India", "US": "United States", "GB": "United Kingdom",
+    "CA": "Canada", "AU": "Australia", "DE": "Germany", "FR": "France", "PK": "Pakistan",
+    "ID": "Indonesia", "PH": "Philippines", "MY": "Malaysia", "SG": "Singapore",
+    "SA": "Saudi Arabia", "AE": "United Arab Emirates", "QA": "Qatar", "KW": "Kuwait",
+    "NG": "Nigeria", "EG": "Egypt", "ZA": "South Africa", "BR": "Brazil", "MX": "Mexico",
+    "AR": "Argentina", "IT": "Italy", "ES": "Spain", "NL": "Netherlands", "SE": "Sweden",
+    "NO": "Norway", "PL": "Poland", "TR": "Turkey", "JP": "Japan", "KR": "South Korea",
+    "CN": "China", "TH": "Thailand", "VN": "Vietnam", "LK": "Sri Lanka", "NP": "Nepal",
+    "AL": "Albania", "DZ": "Algeria", "AT": "Austria", "RU": "Russia", "UA": "Ukraine",
+}
+_DIMENSIONS = ("country", "referrer", "device", "browser", "os")
+
+
+def _safe_key(label):
+    cleaned = _SAFE_KEY_RE.sub("_", (label or "unknown").strip().lower()).strip("_")
+    return (cleaned or "unknown")[:64]
+
+
+def _resolve_country(ip, header_code):
+    code = (header_code or "").strip().upper()
+    if len(code) == 2 and code.isalpha() and code not in ("XX", "T1"):
+        return _COUNTRY_NAMES.get(code, code)
+
+    if not ip:
+        return "Unknown"
+    try:
+        addr = ipaddress.ip_address(ip)
+        if not addr.is_global:
+            return "Local / Private"
+    except ValueError:
+        return "Unknown"
+
+    with _geo_lock:
+        if ip in _geo_cache:
+            return _geo_cache[ip]
+
+    country = "Unknown"
+    try:
+        req = Request(
+            f"https://ipwho.is/{ip}?fields=success,country",
+            headers={"User-Agent": "linkoo-analytics/1.0"},
+        )
+        with urlopen(req, timeout=1.5) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            if payload.get("success") and payload.get("country"):
+                country = str(payload["country"]).strip()[:64]
+    except Exception:
+        country = "Unknown"
+
+    with _geo_lock:
+        if len(_geo_cache) > 2048:
+            _geo_cache.clear()
+        _geo_cache[ip] = country
+    return country
+
+
+def _parse_ua(ua):
+    s = (ua or "").lower()
+    if not s:
+        return "Unknown", "Unknown", "Unknown"
+
+    # Device
+    if any(b in s for b in ("bot", "crawl", "spider", "slurp", "preview", "facebookexternalhit", "whatsapp", "telegrambot", "discordbot")):
+        device = "Bot"
+    elif any(t in s for t in ("ipad", "tablet", "playbook", "silk")) or ("android" in s and "mobile" not in s):
+        device = "Tablet"
+    elif any(m in s for m in ("mobi", "iphone", "ipod", "android", "windows phone")):
+        device = "Mobile"
+    else:
+        device = "Desktop"
+
+    # Browser
+    if "edg/" in s or "edga/" in s or "edgios/" in s:
+        browser = "Edge"
+    elif "opr/" in s or "opera" in s:
+        browser = "Opera"
+    elif "samsungbrowser" in s:
+        browser = "Samsung Internet"
+    elif "firefox/" in s or "fxios/" in s:
+        browser = "Firefox"
+    elif "chrome/" in s or "crios/" in s:
+        browser = "Chrome"
+    elif "safari/" in s:
+        browser = "Safari"
+    elif device == "Bot":
+        browser = "Bot"
+    else:
+        browser = "Other"
+
+    # OS
+    if "iphone" in s or "ipad" in s or "ipod" in s:
+        os_name = "iOS"
+    elif "android" in s:
+        os_name = "Android"
+    elif "windows" in s:
+        os_name = "Windows"
+    elif "mac os x" in s or "macintosh" in s:
+        os_name = "macOS"
+    elif "cros" in s:
+        os_name = "ChromeOS"
+    elif "linux" in s:
+        os_name = "Linux"
+    elif device == "Bot":
+        os_name = "Bot"
+    else:
+        os_name = "Other"
+
+    return device, browser, os_name
+
+
+def _parse_referrer(ref_header):
+    raw = (ref_header or "").strip()
+    if not raw:
+        return "Direct"
+    try:
+        host = (urlparse(raw).hostname or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        return host[:64] if host else "Direct"
+    except Exception:
+        return "Direct"
+
+
+def _record_click_details(ip, header_code, ua, ref_header, timestamp_iso):
+    try:
+        country = _resolve_country(ip, header_code)
+        device, browser, os_name = _parse_ua(ua)
+        referrer = _parse_referrer(ref_header)
+        visitor_id = hashlib.sha256(f"{SECRET_KEY}:{ip}:{ua}".encode("utf-8", errors="ignore")).hexdigest()[:20]
+
+        dims = {
+            "country": country,
+            "referrer": referrer,
+            "device": device,
+            "browser": browser,
+            "os": os_name,
+        }
+
+        # Global unique check
+        g_ref = seen_visitors_ref.child("global").child(visitor_id)
+        if not g_ref.get():
+            g_ref.set(True)
+            stats_meta_ref.update({"unique": {".sv": {"increment": 1}}})
+
+        # Per-dimension click + unique + last timestamp updates
+        for dim, label in dims.items():
+            key = _safe_key(label)
+            b_ref = stats_ref.child(dim).child(key)
+            seen_ref = seen_visitors_ref.child(dim).child(key).child(visitor_id)
+            is_new = not bool(seen_ref.get())
+            if is_new:
+                seen_ref.set(True)
+            patch = {
+                "name": label,
+                "clicks": {".sv": {"increment": 1}},
+                "last": timestamp_iso,
+            }
+            if is_new:
+                patch["unique"] = {".sv": {"increment": 1}}
+            b_ref.update(patch)
+    except Exception:
+        pass
+
+
+def build_breakdown(raw_stats, raw_meta):
+    result = {
+        "unique": int((raw_meta or {}).get("unique", 0) or 0),
+        "dimensions": {},
+    }
+    for dim in _DIMENSIONS:
+        bucket = (raw_stats or {}).get(dim) or {}
+        rows = []
+        total_dim = 0
+        for item in bucket.values():
+            if not isinstance(item, dict):
+                continue
+            clicks = int(item.get("clicks", 0) or 0)
+            uniq = int(item.get("unique", 0) or 0)
+            name = str(item.get("name", "Unknown"))
+            last = str(item.get("last", ""))
+            total_dim += clicks
+            rows.append({
+                "name": name,
+                "clicks": clicks,
+                "unique": uniq,
+                "last": last,
+            })
+        for r in rows:
+            r["share"] = round((r["clicks"] / total_dim) * 100, 1) if total_dim > 0 else 0.0
+        rows.sort(key=lambda x: (-x["clicks"], x["name"].lower()))
+        result["dimensions"][dim] = rows
+    return result
 
 
 def _shift_month(year, month, delta):
@@ -153,6 +354,7 @@ def health():
 def home():
     rows = []
     analytics = None
+    breakdown = None
     if session.get("admin"):
         data = links.order_by_child("created").limit_to_last(100).get() or {}
         rows = [{"code": k, **v} for k, v in reversed(list(data.items()))]
@@ -165,7 +367,10 @@ def home():
         start_key = f"{start_y:04d}-{start_m:02d}-01"
         raw_log = click_log.order_by_key().start_at(start_key).get() or {}
         analytics = build_analytics(raw_log)
-    return render_template("index.html", admin=session.get("admin"), rows=rows, analytics=analytics)
+        raw_stats = stats_ref.get() or {}
+        raw_meta = stats_meta_ref.get() or {}
+        breakdown = build_breakdown(raw_stats, raw_meta)
+    return render_template("index.html", admin=session.get("admin"), rows=rows, analytics=analytics, breakdown=breakdown)
 
 
 @app.post("/login")
@@ -243,6 +448,9 @@ def clear_stats():
         failures.pop(ip, None)
         click_log.delete()
         analytics_meta.delete()
+        stats_ref.delete()
+        stats_meta_ref.delete()
+        seen_visitors_ref.delete()
         all_links = links.get() or {}
         if all_links:
             updates = {f"{code}/clicks": 0 for code in all_links.keys()}
@@ -263,7 +471,25 @@ def go(code):
     data = ref.get()
     if not data or "url" not in data:
         abort(404)
-    day_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now_utc = datetime.now(timezone.utc)
+    day_key = now_utc.strftime("%Y-%m-%d")
+    ts_label = now_utc.strftime("%Y-%m-%d %H:%M UTC")
     ref.update({"clicks": {".sv": {"increment": 1}}})
     click_log.update({day_key: {".sv": {"increment": 1}}})
+
+    visitor_ip = request.headers.get("CF-Connecting-IP") or request.remote_addr or ""
+    header_country = (
+        request.headers.get("CF-IPCountry")
+        or request.headers.get("X-Country-Code")
+        or request.headers.get("X-Vercel-IP-Country")
+        or request.headers.get("X-AppEngine-Country")
+        or ""
+    )
+    ua = request.headers.get("User-Agent", "")
+    ref_header = request.headers.get("Referer", "")
+    threading.Thread(
+        target=_record_click_details,
+        args=(visitor_ip.strip(), header_country, ua, ref_header, ts_label),
+        daemon=True,
+    ).start()
     return redirect(data["url"], code=302)
