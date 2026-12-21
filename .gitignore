@@ -1,5 +1,9 @@
 __pycache__/
 .env
 *.json
+serviceAccountKey.json
+*service-account*.json
+*firebase-adminsdk*.json
+linkoo-devx-firebase-adminsdk-fbsvc-93aaae78c9.json
 venv/
 .venv/
