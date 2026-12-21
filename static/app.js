@@ -1,8 +1,25 @@
-// Copy short link with inline visual feedback & toast dismiss
+// Copy short link & dismiss toast
 document.addEventListener("click", async (e) => {
   const dismissBtn = e.target.closest("[data-dismiss-toast]");
   if (dismissBtn) {
     dismissBtn.closest(".toast")?.remove();
+    return;
+  }
+
+  // Sidebar navigation quick-focus
+  const navBtn = e.target.closest("[data-nav-target]");
+  if (navBtn) {
+    const targetId = navBtn.dataset.navTarget;
+    const targetEl = document.getElementById(targetId);
+    if (navBtn.classList.contains("nav-item")) {
+      for (const item of document.querySelectorAll(".nav-item")) {
+        item.classList.toggle("is-active", item === navBtn);
+      }
+    }
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (targetId === "url-input") targetEl.focus();
+    }
     return;
   }
 
@@ -15,17 +32,17 @@ document.addEventListener("click", async (e) => {
     label.textContent = "Copied!";
     copyBtn.classList.add("is-copied");
   } catch {
-    label.textContent = "Copy failed";
+    label.textContent = "Failed";
   }
 
   clearTimeout(copyBtn._resetTimer);
   copyBtn._resetTimer = setTimeout(() => {
-    label.textContent = "Copy link";
+    label.textContent = "Copy";
     copyBtn.classList.remove("is-copied");
-  }, 1600);
+  }, 1500);
 });
 
-// Two-step inline delete confirmation (no ugly browser confirm dialog)
+// Two-step inline delete confirmation
 document.addEventListener("submit", (e) => {
   const form = e.target.closest("[data-delete-form]");
   if (!form) return;
@@ -37,7 +54,7 @@ document.addEventListener("submit", (e) => {
   e.preventDefault();
   btn.dataset.confirmed = "true";
   btn.classList.add("is-confirming");
-  if (label) label.textContent = "Confirm?";
+  if (label) label.textContent = "Sure?";
 
   clearTimeout(btn._confirmTimer);
   btn._confirmTimer = setTimeout(() => {
@@ -47,39 +64,73 @@ document.addEventListener("submit", (e) => {
   }, 3000);
 });
 
-// Instant client-side search filter
+// Custom HTML Modal for Clear Statistics (admin password required)
+const clearModal = document.getElementById("clear-stats-modal");
+const clearPassInput = document.getElementById("clear-pass-input");
+
+if (clearModal) {
+  const openClearModal = () => {
+    clearModal.classList.remove("is-hidden");
+    if (clearPassInput) {
+      clearPassInput.value = "";
+      setTimeout(() => clearPassInput.focus(), 20);
+    }
+  };
+
+  const closeClearModal = () => {
+    clearModal.classList.add("is-hidden");
+  };
+
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-open-clear-modal]")) {
+      openClearModal();
+    } else if (e.target.closest("[data-close-clear-modal]") || e.target === clearModal) {
+      closeClearModal();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !clearModal.classList.contains("is-hidden")) {
+      closeClearModal();
+    }
+  });
+}
+
+// Instant client-side search filter for table rows
 const searchInput = document.getElementById("link-search");
 if (searchInput) {
-  const cards = Array.from(document.querySelectorAll(".link-card"));
+  const rows = Array.from(document.querySelectorAll(".link-row"));
   const countPill = document.getElementById("visible-count");
-  const emptyState = document.getElementById("search-empty");
+  const emptyRow = document.getElementById("search-empty");
 
   const applyFilter = () => {
     const query = searchInput.value.trim().toLowerCase();
     let visible = 0;
 
-    for (const card of cards) {
-      const match = !query || (card.dataset.search || "").includes(query);
-      card.classList.toggle("is-hidden", !match);
+    for (const row of rows) {
+      const match = !query || (row.dataset.search || "").includes(query);
+      row.classList.toggle("is-hidden", !match);
       if (match) visible += 1;
     }
 
     if (countPill) {
-      countPill.textContent = query ? `${visible} / ${cards.length}` : String(cards.length);
+      countPill.textContent = query ? `${visible} / ${rows.length}` : String(rows.length);
     }
-    if (emptyState) {
-      emptyState.classList.toggle("is-hidden", visible > 0 || cards.length === 0);
+    if (emptyRow) {
+      emptyRow.classList.toggle("is-hidden", visible > 0 || rows.length === 0);
     }
   };
 
   searchInput.addEventListener("input", applyFilter);
 }
 
-// Click Analytics SVG Bar Chart (Day / Week / Month)
-const analyticsCard = document.getElementById("analytics-card");
+// Click Analytics Smooth Area + Line Spline Chart (Day / Week / Month)
+const analyticsCard = document.getElementById("analytics-section");
 const chartWrap = document.getElementById("analytics-chart");
 const chartTooltip = document.getElementById("chart-tooltip");
 const analyticsSummary = document.getElementById("analytics-summary");
+const kpiPeriodValue = document.getElementById("kpi-period-value");
+const kpiPeriodTag = document.getElementById("kpi-period-tag");
 
 if (analyticsCard && chartWrap) {
   let analyticsData = { day: [], week: [], month: [] };
@@ -89,10 +140,10 @@ if (analyticsCard && chartWrap) {
     analyticsData = { day: [], week: [], month: [] };
   }
 
-  const rangeLabels = {
-    day: "Last 14 days",
-    week: "Last 8 weeks",
-    month: "Last 12 months",
+  const rangeMeta = {
+    day: { label: "Last 14 days", tag: "14 days" },
+    week: { label: "Last 8 weeks", tag: "8 weeks" },
+    month: { label: "Last 12 months", tag: "12 months" },
   };
 
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -104,63 +155,76 @@ if (analyticsCard && chartWrap) {
     return el;
   };
 
-  let activeRange = "day";
-
-  const hideTooltip = () => {
-    if (chartTooltip) chartTooltip.classList.add("is-hidden");
+  const buildSmoothPath = (pts) => {
+    if (pts.length === 0) return "";
+    if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
+    let d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const midX = (p0.x + p1.x) / 2;
+      d += ` C ${midX.toFixed(2)} ${p0.y.toFixed(2)}, ${midX.toFixed(2)} ${p1.y.toFixed(2)}, ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
+    }
+    return d;
   };
 
-  const showTooltip = (barGroup, point) => {
-    if (!chartTooltip) return;
-    const wrapRect = chartWrap.getBoundingClientRect();
-    const hit = barGroup.querySelector(".chart-bar-hit") || barGroup;
-    const barRect = hit.getBoundingClientRect();
-    const x = Math.min(Math.max(58, barRect.left - wrapRect.left + barRect.width / 2), Math.max(58, wrapRect.width - 58));
-    const y = Math.max(22, barRect.top - wrapRect.top + 8);
-    chartTooltip.textContent = `${point.full}: ${point.value} click${point.value === 1 ? "" : "s"}`;
-    chartTooltip.style.left = `${x}px`;
-    chartTooltip.style.top = `${y}px`;
-    chartTooltip.classList.remove("is-hidden");
+  let activeRange = "day";
+
+  const hideTooltip = (crosshair, activeDot) => {
+    if (chartTooltip) chartTooltip.classList.add("is-hidden");
+    if (crosshair) crosshair.classList.add("is-hidden");
+    if (activeDot) activeDot.classList.add("is-hidden");
   };
 
   const renderChart = (range) => {
     const points = Array.isArray(analyticsData[range]) ? analyticsData[range] : [];
     const total = points.reduce((sum, p) => sum + (Number(p.value) || 0), 0);
-    if (analyticsSummary) {
-      analyticsSummary.textContent = `${total} click${total === 1 ? "" : "s"} · ${rangeLabels[range] || ""}`;
-    }
+    const meta = rangeMeta[range] || rangeMeta.day;
 
-    // Clear previous SVG while preserving tooltip element
+    if (analyticsSummary) {
+      analyticsSummary.textContent = `${total} click${total === 1 ? "" : "s"} · ${meta.label}`;
+    }
+    if (kpiPeriodValue) kpiPeriodValue.textContent = String(total);
+    if (kpiPeriodTag) kpiPeriodTag.textContent = meta.tag;
+
     const oldSvg = chartWrap.querySelector("svg.chart-svg");
     if (oldSvg) oldSvg.remove();
-    hideTooltip();
+    if (chartTooltip) chartTooltip.classList.add("is-hidden");
 
     if (!points.length) return;
 
-    const width = Math.max(320, Math.floor(chartWrap.clientWidth || 640));
-    const height = 118;
-    const padLeft = 28;
-    const padRight = 8;
-    const padTop = 10;
-    const padBottom = 22;
+    const width = Math.max(300, Math.floor(chartWrap.clientWidth || 600));
+    const height = 152;
+    const padLeft = 32;
+    const padRight = 12;
+    const padTop = 14;
+    const padBottom = 24;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
+    const baselineY = padTop + plotH;
 
     const maxRaw = Math.max(...points.map((p) => Number(p.value) || 0), 0);
     const maxVal = maxRaw <= 0 ? 4 : Math.ceil(maxRaw / 4) * 4 || maxRaw;
 
+    const gradId = `dataai-area-grad-${range}`;
     const svg = svgEl("svg", {
       class: "chart-svg",
       viewBox: `0 0 ${width} ${height}`,
-      preserveAspectRatio: "none",
       role: "img",
-      "aria-label": `Click analytics chart for ${rangeLabels[range]}`,
+      "aria-label": `Clicks overview chart for ${meta.label}`,
     });
 
-    // Horizontal grid lines (0, mid, max)
-    const ticks = [0, maxVal / 2, maxVal];
-    for (const tick of ticks) {
-      const y = padTop + plotH - (tick / maxVal) * plotH;
+    const defs = svgEl("defs");
+    const grad = svgEl("linearGradient", { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" });
+    grad.appendChild(svgEl("stop", { offset: "0%", class: "chart-area-stop-top" }));
+    grad.appendChild(svgEl("stop", { offset: "100%", class: "chart-area-stop-bottom" }));
+    defs.appendChild(grad);
+    svg.appendChild(defs);
+
+    // 4 subtle horizontal gridlines
+    for (let i = 0; i <= 3; i += 1) {
+      const tick = (maxVal / 3) * i;
+      const y = baselineY - (tick / maxVal) * plotH;
       svg.appendChild(svgEl("line", {
         class: "chart-grid",
         x1: padLeft,
@@ -170,7 +234,7 @@ if (analyticsCard && chartWrap) {
       }));
       const label = svgEl("text", {
         class: "chart-axis-text",
-        x: padLeft - 6,
+        x: padLeft - 7,
         y: y + 3.5,
         "text-anchor": "end",
       });
@@ -178,75 +242,113 @@ if (analyticsCard && chartWrap) {
       svg.appendChild(label);
     }
 
-    // Bars
-    const slotW = plotW / points.length;
-    const barW = Math.max(6, Math.min(34, slotW * 0.58));
-    const labelStep = points.length > 10 ? (width < 460 ? 3 : 2) : 1;
-
-    points.forEach((p, idx) => {
+    const stepX = points.length > 1 ? plotW / (points.length - 1) : 0;
+    const coords = points.map((p, idx) => {
       const val = Number(p.value) || 0;
-      const barH = val > 0 ? Math.max(4, (val / maxVal) * plotH) : 0;
-      const cx = padLeft + idx * slotW + slotW / 2;
-      const x = cx - barW / 2;
-      const y = padTop + plotH - barH;
+      const x = points.length > 1 ? padLeft + idx * stepX : padLeft + plotW / 2;
+      const y = baselineY - (val / maxVal) * plotH;
+      return { x, y, val, p };
+    });
 
-      const g = svgEl("g", { class: "chart-bar-group", tabindex: "0" });
+    const linePath = buildSmoothPath(coords);
+    const first = coords[0];
+    const last = coords[coords.length - 1];
+    const areaPath = `${linePath} L ${last.x.toFixed(2)} ${baselineY.toFixed(2)} L ${first.x.toFixed(2)} ${baselineY.toFixed(2)} Z`;
 
-      // Subtle track bar
-      g.appendChild(svgEl("rect", {
-        class: "chart-bar-bg",
-        x,
-        y: padTop,
-        width: barW,
-        height: plotH,
-        rx: 4,
-      }));
+    svg.appendChild(svgEl("path", { d: areaPath, fill: `url(#${gradId})` }));
+    svg.appendChild(svgEl("path", { d: linePath, class: "chart-line" }));
 
-      // Active value bar
-      if (barH > 0) {
-        g.appendChild(svgEl("rect", {
-          class: "chart-bar",
-          x,
-          y,
-          width: barW,
-          height: barH,
-          rx: 4,
-        }));
-      }
-
-      // Full-slot invisible hit target for easy hovering
-      g.appendChild(svgEl("rect", {
-        class: "chart-bar-hit",
-        x: padLeft + idx * slotW,
-        y: padTop,
-        width: slotW,
-        height: plotH,
-      }));
-
-      g.addEventListener("mouseenter", () => showTooltip(g, p));
-      g.addEventListener("focus", () => showTooltip(g, p));
-      g.addEventListener("mouseleave", hideTooltip);
-      g.addEventListener("blur", hideTooltip);
-
-      svg.appendChild(g);
-
-      // X-axis label (avoid overlapping the final tick)
-      if (idx === points.length - 1 || (idx % labelStep === 0 && points.length - 1 - idx >= labelStep)) {
+    const labelStep = points.length > 10 ? (width < 440 ? 3 : 2) : 1;
+    coords.forEach((c, idx) => {
+      if (idx === coords.length - 1 || (idx % labelStep === 0 && coords.length - 1 - idx >= labelStep)) {
         const text = svgEl("text", {
           class: "chart-axis-text",
-          x: cx,
-          y: height - 5,
-          "text-anchor": "middle",
+          x: c.x,
+          y: height - 6,
+          "text-anchor": idx === 0 ? "start" : idx === coords.length - 1 ? "end" : "middle",
         });
-        text.textContent = p.label;
+        text.textContent = c.p.label;
         svg.appendChild(text);
       }
     });
 
+    const crosshair = svgEl("line", {
+      class: "chart-crosshair is-hidden",
+      x1: 0,
+      y1: padTop,
+      x2: 0,
+      y2: baselineY,
+    });
+    const activeDot = svgEl("circle", {
+      class: "chart-dot-active is-hidden",
+      cx: 0,
+      cy: 0,
+      r: 5,
+    });
+    svg.appendChild(crosshair);
+    svg.appendChild(activeDot);
+
+    const hit = svgEl("rect", {
+      class: "chart-hit",
+      x: padLeft - 8,
+      y: 0,
+      width: plotW + 16,
+      height: height - padBottom + 4,
+    });
+
+    const showPoint = (c) => {
+      crosshair.setAttribute("x1", c.x.toFixed(2));
+      crosshair.setAttribute("x2", c.x.toFixed(2));
+      crosshair.classList.remove("is-hidden");
+
+      activeDot.setAttribute("cx", c.x.toFixed(2));
+      activeDot.setAttribute("cy", c.y.toFixed(2));
+      activeDot.classList.remove("is-hidden");
+
+      if (chartTooltip) {
+        const wrapRect = chartWrap.getBoundingClientRect();
+        const scaleX = wrapRect.width / width;
+        const scaleY = wrapRect.height / height;
+        const rawX = c.x * scaleX;
+        const rawY = c.y * scaleY - 10;
+        const clampedX = Math.min(Math.max(66, rawX), Math.max(66, wrapRect.width - 66));
+        const clampedY = Math.max(26, rawY);
+        chartTooltip.textContent = `${c.p.full} · ${c.val} click${c.val === 1 ? "" : "s"}`;
+        chartTooltip.style.left = `${clampedX}px`;
+        chartTooltip.style.top = `${clampedY}px`;
+        chartTooltip.classList.remove("is-hidden");
+      }
+    };
+
+    const handlePointer = (clientX) => {
+      const rect = svg.getBoundingClientRect();
+      const svgX = ((clientX - rect.left) / rect.width) * width;
+      let nearest = coords[0];
+      let bestDist = Infinity;
+      for (const c of coords) {
+        const dist = Math.abs(c.x - svgX);
+        if (dist < bestDist) {
+          bestDist = dist;
+          nearest = c;
+        }
+      }
+      showPoint(nearest);
+    };
+
+    hit.addEventListener("mousemove", (e) => handlePointer(e.clientX));
+    hit.addEventListener("touchstart", (e) => {
+      if (e.touches[0]) handlePointer(e.touches[0].clientX);
+    }, { passive: true });
+    hit.addEventListener("touchmove", (e) => {
+      if (e.touches[0]) handlePointer(e.touches[0].clientX);
+    }, { passive: true });
+    hit.addEventListener("mouseleave", () => hideTooltip(crosshair, activeDot));
+    hit.addEventListener("touchend", () => hideTooltip(crosshair, activeDot));
+
+    svg.appendChild(hit);
     chartWrap.appendChild(svg);
   };
 
-  // Range tab clicks
   analyticsCard.addEventListener("click", (e) => {
     const tab = e.target.closest("[data-range]");
     if (!tab) return;
@@ -259,7 +361,6 @@ if (analyticsCard && chartWrap) {
     renderChart(activeRange);
   });
 
-  // Initial render + responsive resize redraw
   renderChart(activeRange);
   let resizeTimer;
   window.addEventListener("resize", () => {

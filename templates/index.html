@@ -4,64 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Linkoo — Short Link Studio</title>
+<title>Linkoo — Analytics Dashboard</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=8">
-<script src="/static/app.js?v=3" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=10">
+<script src="/static/app.js?v=5" defer></script>
 </head>
 <body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}">
 
-<header class="topbar">
-  <div class="topbar-inner">
-    <a class="brand" href="/">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-        </svg>
-      </span>
-      <span class="brand-name">linkoo</span>
-      {% if admin %}<span class="brand-badge">Studio</span>{% endif %}
-    </a>
-
-    {% if admin %}
-    <div class="topbar-actions">
-      <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <button class="btn btn-ghost btn-sm" type="submit">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-            <polyline points="16 17 21 12 16 7"/>
-            <line x1="21" y1="12" x2="9" y2="12"/>
-          </svg>
-          Log out
-        </button>
-      </form>
-    </div>
-    {% endif %}
-  </div>
-</header>
-
-<main class="shell">
+{% if not admin %}
+<div class="login-backdrop">
   {% for m in get_flashed_messages() %}
-  {% set is_success = m.startswith('Created:') %}
-  {% set is_info = m == 'Deleted.' %}
-  <div class="toast {% if is_success %}toast-success{% elif is_info %}toast-neutral{% else %}toast-error{% endif %}" role="status">
+  <div class="toast toast-error login-toast" role="status">
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      {% if is_success %}
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
-      <polyline points="22 4 12 14.01 9 11.01"/>
-      {% elif is_info %}
-      <circle cx="12" cy="12" r="10"/>
-      <line x1="12" y1="16" x2="12" y2="12"/>
-      <line x1="12" y1="8" x2="12.01" y2="8"/>
-      {% else %}
       <circle cx="12" cy="12" r="10"/>
       <line x1="12" y1="8" x2="12" y2="12"/>
       <line x1="12" y1="16" x2="12.01" y2="16"/>
-      {% endif %}
     </svg>
     <span class="toast-text">{{ m }}</span>
     <button type="button" class="toast-close" data-dismiss-toast aria-label="Dismiss message">
@@ -73,89 +32,225 @@
   </div>
   {% endfor %}
 
-  {% if not admin %}
-  <section class="login-stage" aria-labelledby="login-title">
-    <div class="login-card">
-      <div class="login-head">
-        <div class="login-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+  <section class="login-card" aria-labelledby="login-title">
+    <div class="login-brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+        </svg>
+      </span>
+      <span class="brand-name">Linkoo</span>
+    </div>
+    <h1 id="login-title">Sign in</h1>
+    <p class="login-sub">Enter your admin password to open your dashboard.</p>
+    <form class="form-stack" method="post" action="/login">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="password-input">Password</label>
+        <input id="password-input" type="password" name="password" placeholder="Enter admin password" required autocomplete="current-password" autofocus>
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">Log in</button>
+    </form>
+  </section>
+</div>
+{% else %}
+{% set total_links = rows|length %}
+{% set total_clicks = rows | sum(attribute='clicks') %}
+{% set avg_clicks = (total_clicks / total_links) if total_links > 0 else 0 %}
+{% set top_links = (rows | sort(attribute='clicks', reverse=True))[:4] %}
+{% set max_link_clicks = (top_links[0].clicks if top_links and top_links[0].clicks > 0 else 1) %}
+
+<div class="app-frame">
+  <!-- Left Navigation Sidebar -->
+  <aside class="sidenav" aria-label="Workspace navigation">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+        </svg>
+      </span>
+      <span class="brand-name">Linkoo</span>
+    </a>
+
+    <nav class="nav-list">
+      <button type="button" class="nav-item is-active" data-nav-target="kpi-section">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>
+        </svg>
+        Overview
+      </button>
+      <button type="button" class="nav-item" data-nav-target="analytics-section">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+        </svg>
+        Analytics
+      </button>
+      <button type="button" class="nav-item" data-nav-target="create-section">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/>
+          <line x1="12" y1="8" x2="12" y2="16"/>
+          <line x1="8" y1="12" x2="16" y2="12"/>
+        </svg>
+        Create Link
+      </button>
+      <button type="button" class="nav-item" data-nav-target="links-section">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+        </svg>
+        Your Links
+      </button>
+    </nav>
+
+    <div class="promo-card">
+      <div class="promo-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20V10"/>
+          <path d="M18 20V4"/>
+          <path d="M6 20v-4"/>
+        </svg>
+      </div>
+      <strong>Linkoo Studio</strong>
+      <p>Fast short links with real-time click analytics.</p>
+      <button type="button" class="promo-btn" data-nav-target="url-input">New short link</button>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="workspace">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 class="page-title">Dashboard</h1>
+        {% if analytics.isDemo %}<span class="demo-pill">Sample data</span>{% endif %}
+      </div>
+
+      <div class="topbar-right">
+        <div class="search-box">
+          <input id="link-search" type="search" placeholder="Search slug or URL..." aria-label="Search links" autocomplete="off">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
         </div>
-        <h1 id="login-title">Welcome back</h1>
-        <p class="muted">Enter your admin password to manage short links.</p>
-      </div>
-      <form class="form-stack" method="post" action="/login">
-        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <div class="field">
-          <label for="password-input">Password</label>
-          <input id="password-input" type="password" name="password" placeholder="Enter password" required autocomplete="current-password" autofocus>
-        </div>
-        <button class="btn btn-primary btn-block" type="submit">Sign in</button>
-      </form>
-    </div>
-  </section>
-  {% else %}
-  {% set total_clicks = rows | sum(attribute='clicks') %}
-  <div class="dashboard">
-    <!-- Left column: Stats + Create Link Studio -->
-    <aside class="sidebar" aria-label="Link creator">
-      <div class="stats-grid">
-        <div class="stat-card">
-          <span class="stat-label">Total links</span>
-          <strong class="stat-value">{{ rows|length }}</strong>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Total clicks</span>
-          <strong class="stat-value">{{ total_clicks }}</strong>
-        </div>
-      </div>
 
-      <section class="panel create-card" aria-labelledby="create-heading">
-        <div class="panel-head">
-          <h1 id="create-heading" class="panel-title">Create short link</h1>
-          <p class="panel-sub">Turn any long URL into a clean, trackable short link.</p>
-        </div>
-        <form class="form-stack" method="post" action="/create">
+        <button class="btn btn-soft-outline btn-sm" type="button" data-open-clear-modal>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h18"/>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+          </svg>
+          Clear stats
+        </button>
+
+        <form method="post" action="/logout">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-          <div class="field">
-            <label for="url-input">Destination URL</label>
-            <input id="url-input" type="url" name="url" placeholder="https://example.com/very/long/url" required autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="code-input">Custom slug <span class="opt">Optional</span></label>
-            <div class="slug-group">
-              <span class="slug-prefix" title="{{ request.host }}">{{ request.host }}/</span>
-              <input id="code-input" name="code" placeholder="my-link" maxlength="32" autocomplete="off" spellcheck="false">
-            </div>
-            <span class="field-hint">3–32 letters, numbers, hyphens, or underscores.</span>
-          </div>
-          <button class="btn btn-primary btn-block" type="submit">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="12" y1="5" x2="12" y2="19"/>
-              <line x1="5" y1="12" x2="19" y2="12"/>
+          <button class="btn btn-profile btn-sm" type="submit">
+            <span class="avatar-dot" aria-hidden="true">A</span>
+            <span>Log out</span>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+              <polyline points="16 17 21 12 16 7"/>
+              <line x1="21" y1="12" x2="9" y2="12"/>
             </svg>
-            Shorten link
           </button>
         </form>
-      </section>
-
-      <div class="tip-card">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-        </svg>
-        <p>Click <strong>Copy</strong> to grab a link instantly, or use the search bar to filter your recent 100 links.</p>
       </div>
-    </aside>
+    </header>
 
-    <!-- Right column: Click Analytics + Links Feed -->
-    <section class="feed" aria-labelledby="links-heading">
-      <section class="analytics-card" id="analytics-card" aria-labelledby="analytics-heading" data-analytics='{{ analytics|tojson }}'>
-        <div class="analytics-head">
-          <div class="analytics-title-group">
-            <h2 id="analytics-heading" class="analytics-title">Click analytics</h2>
-            <span class="analytics-summary" id="analytics-summary">0 clicks · Last 14 days</span>
+    {% for m in get_flashed_messages() %}
+    {% set is_success = m.startswith('Created:') %}
+    {% set is_info = m in ('Deleted.', 'Statistics cleared.') %}
+    <div class="toast {% if is_success %}toast-success{% elif is_info %}toast-neutral{% else %}toast-error{% endif %}" role="status">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        {% if is_success %}
+        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+        <polyline points="22 4 12 14.01 9 11.01"/>
+        {% else %}
+        <circle cx="12" cy="12" r="10"/>
+        <line x1="12" y1="8" x2="12" y2="12"/>
+        <line x1="12" y1="16" x2="12.01" y2="16"/>
+        {% endif %}
+      </svg>
+      <span class="toast-text">{{ m }}</span>
+      <button type="button" class="toast-close" data-dismiss-toast aria-label="Dismiss message">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
+    {% endfor %}
+
+    <!-- Row 1: 4 KPI Stat Cards -->
+    <section class="kpi-row" id="kpi-section" aria-label="Key metrics">
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+            </svg>
+          </span>
+          <span class="kpi-label">Total Links</span>
+        </div>
+        <strong class="kpi-value">{{ total_links }}</strong>
+        <div class="kpi-foot"><span class="trend trend-up">Active</span> <span class="trend-note">In workspace</span></div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 3h6v6"/>
+              <path d="M10 14L21 3"/>
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+            </svg>
+          </span>
+          <span class="kpi-label">Total Clicks</span>
+        </div>
+        <strong class="kpi-value">{{ total_clicks }}</strong>
+        <div class="kpi-foot"><span class="trend trend-up">All time</span> <span class="trend-note">Across links</span></div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            </svg>
+          </span>
+          <span class="kpi-label">Period Clicks</span>
+        </div>
+        <strong class="kpi-value" id="kpi-period-value">0</strong>
+        <div class="kpi-foot"><span class="trend trend-up" id="kpi-period-tag">14 days</span> <span class="trend-note">Selected range</span></div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="20" x2="18" y2="10"/>
+              <line x1="12" y1="20" x2="12" y2="4"/>
+              <line x1="6" y1="20" x2="6" y2="14"/>
+            </svg>
+          </span>
+          <span class="kpi-label">Avg / Link</span>
+        </div>
+        <strong class="kpi-value">{{ "%.1f"|format(avg_clicks) }}</strong>
+        <div class="kpi-foot"><span class="trend trend-neutral">Ratio</span> <span class="trend-note">Clicks per link</span></div>
+      </div>
+    </section>
+
+    <!-- Row 2: Smooth Area Chart (Left) + Create Short Link (Right) -->
+    <section class="mid-row">
+      <div class="card analytics-card" id="analytics-section" data-analytics='{{ analytics|tojson }}'>
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Clicks Overview</h2>
+            <span class="card-sub" id="analytics-summary">Last 14 days</span>
           </div>
           <div class="range-tabs" role="tablist" aria-label="Analytics range">
             <button type="button" class="range-tab is-active" role="tab" aria-selected="true" data-range="day">Day</button>
@@ -166,110 +261,164 @@
         <div class="chart-wrap" id="analytics-chart">
           <div class="chart-tooltip is-hidden" id="chart-tooltip" role="tooltip"></div>
         </div>
-        {% if not analytics.hasData %}
-        <p class="analytics-note">New clicks are tracked daily starting now.{% if total_clicks > 0 %} Previous {{ total_clicks }} click{% if total_clicks != 1 %}s{% endif %} occurred before daily tracking was enabled.{% endif %}</p>
-        {% endif %}
-      </section>
-
-      <div class="feed-toolbar">
-        <div class="feed-title-wrap">
-          <h2 id="links-heading" class="feed-title">Your links</h2>
-          <span class="count-pill" id="visible-count">{{ rows|length }}</span>
-        </div>
-        {% if rows %}
-        <div class="search-box">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"/>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-          </svg>
-          <input id="link-search" type="search" placeholder="Search slug or URL..." aria-label="Search links" autocomplete="off">
-        </div>
-        {% endif %}
       </div>
 
-      <div class="feed-list" tabindex="0" aria-label="Shortened links list">
-        {% for r in rows %}
-        {% set short = request.host_url ~ r.code %}
-        <article class="link-card" data-search="{{ (r.code ~ ' ' ~ r.url)|lower }}">
-          <div class="link-main">
-            <div class="link-top">
-              <div class="short-wrap">
-                <a class="short-url" href="{{ short }}" target="_blank" rel="noopener noreferrer">
-                  <span class="short-host">{{ request.host }}/</span><span class="short-code">{{ r.code }}</span>
-                </a>
-              </div>
-              <span class="clicks-badge" title="{{ r.clicks }} total clicks">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                  <polyline points="15 3 21 3 21 9"/>
-                  <line x1="10" y1="14" x2="21" y2="3"/>
-                </svg>
-                {{ r.clicks }} click{% if r.clicks != 1 %}s{% endif %}
-              </span>
-            </div>
-
-            <a class="dest-url" href="{{ r.url }}" target="_blank" rel="noopener noreferrer" title="{{ r.url }}">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="9 18 15 12 9 6"/>
-              </svg>
-              <span>{{ r.url }}</span>
-            </a>
+      <div class="card create-card" id="create-section">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Create Short Link</h2>
+            <span class="card-sub">Paste a URL to generate a short link</span>
           </div>
-
-          <div class="link-actions">
-            <div class="action-group">
-              <button type="button" class="btn btn-soft btn-sm" data-copy="{{ short }}">
-                <svg class="icon-copy" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                </svg>
-                <span data-label>Copy link</span>
-              </button>
-              <a class="btn btn-ghost btn-sm" href="{{ short }}" target="_blank" rel="noopener noreferrer">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                  <polyline points="15 3 21 3 21 9"/>
-                  <line x1="10" y1="14" x2="21" y2="3"/>
-                </svg>
-                Open link
-              </a>
-            </div>
-            <form method="post" action="/delete/{{ r.code }}" data-delete-form>
-              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-              <button type="submit" class="btn btn-danger-ghost btn-sm" data-delete-btn>
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="3 6 5 6 21 6"/>
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-                  <path d="M10 11v6"/>
-                  <path d="M14 11v6"/>
-                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
-                </svg>
-                <span data-label>Delete</span>
-              </button>
-            </form>
-          </div>
-        </article>
-        {% else %}
-        <div class="empty-state">
-          <div class="empty-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-            </svg>
-          </div>
-          <h3>No links yet</h3>
-          <p>Paste a long URL in the panel on the left to create your first short link.</p>
         </div>
-        {% endfor %}
+        <form class="create-form" method="post" action="/create">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <div class="field">
+            <label for="url-input">Destination URL</label>
+            <input id="url-input" type="url" name="url" placeholder="https://example.com/long-url" required autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="code-input">Custom slug <span class="opt">Optional</span></label>
+            <div class="slug-group">
+              <span class="slug-prefix" title="{{ request.host }}">{{ request.host }}/</span>
+              <input id="code-input" name="code" placeholder="my-link" maxlength="32" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+          <button class="btn btn-primary btn-block" type="submit">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            Shorten link
+          </button>
+        </form>
+      </div>
+    </section>
 
-        <div class="empty-state is-hidden" id="search-empty">
-          <h3>No matching links</h3>
-          <p>Try a different slug or keyword in the search box.</p>
+    <!-- Row 3: Top Links Bars (Left) + Recent Links Table (Right) -->
+    <section class="bottom-row" id="links-section">
+      <div class="card top-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Top Links</h2>
+            <span class="card-sub">Most clicked slugs</span>
+          </div>
+        </div>
+        <div class="top-list">
+          {% for t in top_links %}
+          {% set pct = ((t.clicks / max_link_clicks) * 100)|round|int if t.clicks > 0 else 0 %}
+          <div class="top-item">
+            <div class="top-meta">
+              <a class="top-slug" href="{{ request.host_url ~ t.code }}" target="_blank" rel="noopener noreferrer">/{{ t.code }}</a>
+              <span class="top-count">{{ t.clicks }}</span>
+            </div>
+            <div class="progress-track">
+              <progress class="progress-bar bar-{{ loop.index }}" value="{{ pct }}" max="100">{{ pct }}%</progress>
+            </div>
+          </div>
+          {% else %}
+          <p class="mini-empty">Create a link to see top performers here.</p>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="card-head">
+          <div class="table-title-wrap">
+            <h2 class="card-title">Recent Links</h2>
+            <span class="count-pill" id="visible-count">{{ total_links }}</span>
+          </div>
+          <span class="card-sub">Copy, open, or delete links</span>
+        </div>
+
+        <div class="table-scroll" tabindex="0" aria-label="Recent shortened links">
+          <table class="links-table">
+            <thead>
+              <tr>
+                <th>Short Link</th>
+                <th>Destination</th>
+                <th class="col-clicks">Clicks</th>
+                <th class="col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for r in rows %}
+              {% set short = request.host_url ~ r.code %}
+              <tr class="link-row" data-search="{{ (r.code ~ ' ' ~ r.url)|lower }}">
+                <td class="cell-short">
+                  <a class="short-link" href="{{ short }}" target="_blank" rel="noopener noreferrer">/{{ r.code }}</a>
+                </td>
+                <td class="cell-dest">
+                  <a class="dest-link" href="{{ r.url }}" target="_blank" rel="noopener noreferrer" title="{{ r.url }}">{{ r.url }}</a>
+                </td>
+                <td class="col-clicks">
+                  <span class="status-pill">{{ r.clicks }}</span>
+                </td>
+                <td class="col-actions">
+                  <div class="row-actions">
+                    <button type="button" class="act-btn act-copy" data-copy="{{ short }}" title="Copy short link">
+                      <span data-label>Copy</span>
+                    </button>
+                    <a class="act-btn act-open" href="{{ short }}" target="_blank" rel="noopener noreferrer" title="Open in new tab">Open</a>
+                    <form method="post" action="/delete/{{ r.code }}" data-delete-form>
+                      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                      <button type="submit" class="act-btn act-del" data-delete-btn title="Delete link">
+                        <span data-label>Delete</span>
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+              {% else %}
+              <tr>
+                <td colspan="4" class="table-empty">No links yet. Use <strong>Create Short Link</strong> above to make your first one.</td>
+              </tr>
+              {% endfor %}
+              <tr class="is-hidden" id="search-empty">
+                <td colspan="4" class="table-empty">No links match your search.</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
   </div>
-  {% endif %}
-</main>
+</div>
+
+<!-- Custom HTML Modal for Clear Statistics -->
+<div class="modal-backdrop is-hidden" id="clear-stats-modal" role="dialog" aria-modal="true" aria-labelledby="clear-modal-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div class="modal-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/>
+          <line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </div>
+      <div class="modal-title-wrap">
+        <h3 id="clear-modal-title">Clear statistics</h3>
+        <p>Reset all click counts and analytics graph data to 0. Your shortened links will stay safe.</p>
+      </div>
+      <button type="button" class="toast-close modal-close" data-close-clear-modal aria-label="Close popup">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
+    <form class="form-stack" method="post" action="/clear-stats">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="clear-pass-input">Admin password</label>
+        <input id="clear-pass-input" type="password" name="password" placeholder="Enter admin password" required autocomplete="current-password">
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-soft-outline" data-close-clear-modal>Cancel</button>
+        <button type="submit" class="btn btn-danger">Clear statistics</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 </body>
 </html>
