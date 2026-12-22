@@ -442,7 +442,7 @@ const createAreaChartController = ({
     if (!points.length) return;
 
     const width = Math.max(300, Math.floor(wrapEl.clientWidth || 600));
-    const height = 112;
+    const height = Math.max(76, Math.floor(wrapEl.clientHeight || 112));
     const padLeft = 32;
     const padRight = 12;
     const padTop = 10;
