@@ -113,20 +113,19 @@ const switchView = (viewName) => {
   if (activeView === "overview" && typeof window._redrawLinkooChart === "function") {
     requestAnimationFrame(() => window._redrawLinkooChart());
   }
-  if (activeView === "analytics" && typeof window._renderBreakdown === "function") {
-    window._renderBreakdown();
+  if (activeView === "analytics") {
+    if (typeof window._renderAnalyticsScope === "function") {
+      window._renderAnalyticsScope();
+    }
+    if (typeof window._redrawAnalyticsChart === "function") {
+      requestAnimationFrame(() => window._redrawAnalyticsChart());
+    }
   }
   if (activeView === "create") {
     const input = document.getElementById("create-url-input");
     if (input) setTimeout(() => input.focus(), 20);
   }
 };
-
-// Restore the view where the last server-rendered form action happened
-const initialView = document.body.dataset.initialView;
-if (initialView && initialView !== "overview") {
-  switchView(initialView);
-}
 
 // Live short URL slug preview on dedicated Create Link page
 const slugPreviewInput = document.querySelector("[data-slug-preview-input]");
@@ -154,6 +153,16 @@ document.addEventListener("click", async (e) => {
   const viewBtn = e.target.closest("[data-view-switch]");
   if (viewBtn) {
     switchView(viewBtn.dataset.viewSwitch);
+    return;
+  }
+
+  const inspectBtn = e.target.closest("[data-inspect-link]");
+  if (inspectBtn) {
+    const code = inspectBtn.dataset.inspectLink || "";
+    if (typeof window._selectAnalyticsLink === "function") {
+      window._selectAnalyticsLink(code);
+    }
+    switchView("analytics");
     return;
   }
 
@@ -345,154 +354,29 @@ if (searchInput) {
   searchInput.addEventListener("input", applySearchFilters);
 }
 
-// Analytics Details Engine (Country / Referrer / Device / Browser / OS)
-const viewAnalytics = viewPanes.analytics;
-let breakdownData = { unique: 0, dimensions: {} };
-if (viewAnalytics) {
-  try {
-    breakdownData = JSON.parse(viewAnalytics.dataset.breakdown || "{}");
-  } catch {
-    breakdownData = { unique: 0, dimensions: {} };
-  }
+// Shared Click Analytics Smooth Area + Line Spline Chart (Day / Week / Month)
+const rangeMeta = {
+  day: { label: "Last 14 days", tag: "14 days" },
+  week: { label: "Last 8 weeks", tag: "8 weeks" },
+  month: { label: "Last 12 months", tag: "12 months" },
+};
 
-  const dimLabels = {
-    country: "Country",
-    referrer: "Referrer",
-    device: "Device",
-    browser: "Browser",
-    os: "OS",
-  };
+const createAreaChartController = ({
+  idPrefix,
+  cardEl,
+  wrapEl,
+  tooltipEl,
+  summaryEl,
+  periodValEl,
+  periodTagEl,
+  getData,
+  getContextSuffix,
+}) => {
+  if (!cardEl || !wrapEl) return null;
 
-  const tbody = document.getElementById("breakdown-tbody");
-  const countPill = document.getElementById("breakdown-count");
-  const colLabel = document.getElementById("dim-col-label");
-  let activeDim = "country";
-  let sortKey = "clicks";
-  let sortDir = "desc";
-
-  const renderBreakdown = () => {
-    if (!tbody) return;
-    const query = (searchInput?.value || "").trim().toLowerCase();
-    const rawRows = (breakdownData.dimensions && breakdownData.dimensions[activeDim]) || [];
-    const list = rawRows.filter((r) => !query || String(r.name || "").toLowerCase().includes(query));
-
-    list.sort((a, b) => {
-      const cmp =
-        sortKey === "name"
-          ? String(a.name).localeCompare(String(b.name))
-          : (Number(a[sortKey]) || 0) - (Number(b[sortKey]) || 0);
-      return sortDir === "asc" ? cmp : -cmp;
-    });
-
-    if (colLabel) colLabel.textContent = dimLabels[activeDim] || "Source";
-    if (countPill) countPill.textContent = query ? `${list.length} / ${rawRows.length}` : String(rawRows.length);
-
-    for (const arrow of viewAnalytics.querySelectorAll("[data-arrow]")) {
-      arrow.textContent = arrow.dataset.arrow === sortKey ? (sortDir === "asc" ? "↑" : "↓") : "";
-    }
-
-    tbody.textContent = "";
-    if (!list.length) {
-      const tr = createEl("tr");
-      const td = createEl(
-        "td",
-        "table-empty",
-        query
-          ? "No entries match your search."
-          : "No detailed click data yet. Open any short link to record Country, Referrer, Device, Browser, and OS breakdowns."
-      );
-      td.colSpan = 5;
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-      return;
-    }
-
-    for (const r of list) {
-      const tr = createEl("tr");
-
-      const tdName = createEl("td", "col-dim-name");
-      tdName.appendChild(createEl("span", "dim-name-text", r.name));
-      tr.appendChild(tdName);
-
-      const tdClicks = createEl("td", "col-num");
-      tdClicks.appendChild(createEl("span", "status-pill", String(r.clicks)));
-      tr.appendChild(tdClicks);
-
-      const tdUnique = createEl("td", "col-num");
-      tdUnique.appendChild(createEl("span", "unique-pill", String(r.unique)));
-      tr.appendChild(tdUnique);
-
-      const tdShare = createEl("td", "col-share");
-      const wrap = createEl("div", "share-cell");
-      wrap.appendChild(createEl("span", "share-pct", `${Number(r.share || 0).toFixed(1)}%`));
-      const track = createEl("div", "progress-track share-bar");
-      const prog = createEl("progress", "progress-bar");
-      prog.value = Math.min(100, Math.max(0, Number(r.share || 0)));
-      prog.max = 100;
-      track.appendChild(prog);
-      wrap.appendChild(track);
-      tdShare.appendChild(wrap);
-      tr.appendChild(tdShare);
-
-      tr.appendChild(createEl("td", "col-last", r.last || "—"));
-      tbody.appendChild(tr);
-    }
-  };
-
-  viewAnalytics.addEventListener("click", (e) => {
-    const dimBtn = e.target.closest("[data-dim]");
-    if (dimBtn) {
-      activeDim = dimBtn.dataset.dim;
-      for (const b of viewAnalytics.querySelectorAll("[data-dim]")) {
-        const match = b === dimBtn;
-        b.classList.toggle("is-active", match);
-        b.setAttribute("aria-selected", String(match));
-      }
-      renderBreakdown();
-      return;
-    }
-
-    const sortBtn = e.target.closest("[data-sort]");
-    if (sortBtn) {
-      const key = sortBtn.dataset.sort;
-      if (sortKey === key) {
-        sortDir = sortDir === "desc" ? "asc" : "desc";
-      } else {
-        sortKey = key;
-        sortDir = key === "name" ? "asc" : "desc";
-      }
-      renderBreakdown();
-    }
-  });
-
-  window._renderBreakdown = renderBreakdown;
-  renderBreakdown();
-}
-
-// Click Analytics Smooth Area + Line Spline Chart (Day / Week / Month)
-const analyticsCard = document.getElementById("analytics-section");
-const chartWrap = document.getElementById("analytics-chart");
-const chartTooltip = document.getElementById("chart-tooltip");
-const analyticsSummary = document.getElementById("analytics-summary");
-const kpiPeriodValue = document.getElementById("kpi-period-value");
-const kpiPeriodTag = document.getElementById("kpi-period-tag");
-let analyticsData = { day: [], week: [], month: [] };
-let activeRange = "day";
-
-if (analyticsCard && chartWrap) {
-  try {
-    analyticsData = JSON.parse(analyticsCard.dataset.analytics || "{}");
-  } catch {
-    analyticsData = { day: [], week: [], month: [] };
-  }
-
-  const rangeMeta = {
-    day: { label: "Last 14 days", tag: "14 days" },
-    week: { label: "Last 8 weeks", tag: "8 weeks" },
-    month: { label: "Last 12 months", tag: "12 months" },
-  };
-
+  let activeRange = "day";
   const SVG_NS = "http://www.w3.org/2000/svg";
+
   const svgEl = (tag, attrs = {}) => {
     const el = document.createElementNS(SVG_NS, tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -515,29 +399,32 @@ if (analyticsCard && chartWrap) {
   };
 
   const hideTooltip = (crosshair, activeDot) => {
-    if (chartTooltip) chartTooltip.classList.add("is-hidden");
+    if (tooltipEl) tooltipEl.classList.add("is-hidden");
     if (crosshair) crosshair.classList.add("is-hidden");
     if (activeDot) activeDot.classList.add("is-hidden");
   };
 
-  const renderChart = (range) => {
-    const points = Array.isArray(analyticsData[range]) ? analyticsData[range] : [];
+  const render = (range = activeRange) => {
+    const data = (typeof getData === "function" ? getData() : {}) || {};
+    const points = Array.isArray(data[range]) ? data[range] : [];
     const total = points.reduce((sum, p) => sum + (Number(p.value) || 0), 0);
     const meta = rangeMeta[range] || rangeMeta.day;
+    const suffix = typeof getContextSuffix === "function" ? getContextSuffix() : "";
 
-    if (analyticsSummary) {
-      analyticsSummary.textContent = `${total} click${total === 1 ? "" : "s"} · ${meta.label}`;
+    if (summaryEl) {
+      const base = `${total} click${total === 1 ? "" : "s"} · ${meta.label}`;
+      summaryEl.textContent = suffix ? `${base} · ${suffix}` : base;
     }
-    if (kpiPeriodValue) kpiPeriodValue.textContent = String(total);
-    if (kpiPeriodTag) kpiPeriodTag.textContent = meta.tag;
+    if (periodValEl) periodValEl.textContent = String(total);
+    if (periodTagEl) periodTagEl.textContent = meta.tag;
 
-    const oldSvg = chartWrap.querySelector("svg.chart-svg");
+    const oldSvg = wrapEl.querySelector("svg.chart-svg");
     if (oldSvg) oldSvg.remove();
-    if (chartTooltip) chartTooltip.classList.add("is-hidden");
+    if (tooltipEl) tooltipEl.classList.add("is-hidden");
 
     if (!points.length) return;
 
-    const width = Math.max(300, Math.floor(chartWrap.clientWidth || 600));
+    const width = Math.max(300, Math.floor(wrapEl.clientWidth || 600));
     const height = 112;
     const padLeft = 32;
     const padRight = 12;
@@ -550,12 +437,12 @@ if (analyticsCard && chartWrap) {
     const maxRaw = Math.max(...points.map((p) => Number(p.value) || 0), 0);
     const maxVal = maxRaw <= 0 ? 4 : Math.ceil(maxRaw / 4) * 4 || maxRaw;
 
-    const gradId = `dataai-area-grad-${range}`;
+    const gradId = `dataai-area-grad-${idPrefix}-${range}`;
     const svg = svgEl("svg", {
       class: "chart-svg",
       viewBox: `0 0 ${width} ${height}`,
       role: "img",
-      "aria-label": `Clicks overview chart for ${meta.label}`,
+      "aria-label": `Clicks chart for ${meta.label}`,
     });
 
     const defs = svgEl("defs");
@@ -642,18 +529,18 @@ if (analyticsCard && chartWrap) {
       activeDot.setAttribute("cy", c.y.toFixed(2));
       activeDot.classList.remove("is-hidden");
 
-      if (chartTooltip) {
-        const wrapRect = chartWrap.getBoundingClientRect();
+      if (tooltipEl) {
+        const wrapRect = wrapEl.getBoundingClientRect();
         const scaleX = wrapRect.width / width;
         const scaleY = wrapRect.height / height;
         const rawX = c.x * scaleX;
         const rawY = c.y * scaleY - 10;
         const clampedX = Math.min(Math.max(66, rawX), Math.max(66, wrapRect.width - 66));
         const clampedY = Math.max(26, rawY);
-        chartTooltip.textContent = `${c.p.full} · ${c.val} click${c.val === 1 ? "" : "s"}`;
-        chartTooltip.style.left = `${clampedX}px`;
-        chartTooltip.style.top = `${clampedY}px`;
-        chartTooltip.classList.remove("is-hidden");
+        tooltipEl.textContent = `${c.p.full} · ${c.val} click${c.val === 1 ? "" : "s"}`;
+        tooltipEl.style.left = `${clampedX}px`;
+        tooltipEl.style.top = `${clampedY}px`;
+        tooltipEl.classList.remove("is-hidden");
       }
     };
 
@@ -683,29 +570,362 @@ if (analyticsCard && chartWrap) {
     hit.addEventListener("touchend", () => hideTooltip(crosshair, activeDot));
 
     svg.appendChild(hit);
-    chartWrap.appendChild(svg);
+    wrapEl.appendChild(svg);
   };
 
-  analyticsCard.addEventListener("click", (e) => {
+  cardEl.addEventListener("click", (e) => {
     const tab = e.target.closest("[data-range]");
     if (!tab) return;
     activeRange = tab.dataset.range;
-    for (const btn of analyticsCard.querySelectorAll("[data-range]")) {
+    for (const btn of cardEl.querySelectorAll("[data-range]")) {
       const isActive = btn === tab;
       btn.classList.toggle("is-active", isActive);
       btn.setAttribute("aria-selected", String(isActive));
     }
-    renderChart(activeRange);
+    render(activeRange);
   });
 
-  window._redrawLinkooChart = () => renderChart(activeRange);
-  renderChart(activeRange);
-  let resizeTimer;
-  window.addEventListener("resize", () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => renderChart(activeRange), 120);
-  });
+  render(activeRange);
+  return { redraw: () => render(activeRange) };
+};
+
+// Overview Chart state & controller
+const analyticsCard = document.getElementById("analytics-section");
+let analyticsData = { day: [], week: [], month: [] };
+if (analyticsCard) {
+  try {
+    analyticsData = JSON.parse(analyticsCard.dataset.analytics || "{}");
+  } catch {
+    analyticsData = { day: [], week: [], month: [] };
+  }
 }
+
+const overviewChartCtrl = createAreaChartController({
+  idPrefix: "ov",
+  cardEl: analyticsCard,
+  wrapEl: document.getElementById("analytics-chart"),
+  tooltipEl: document.getElementById("chart-tooltip"),
+  summaryEl: document.getElementById("analytics-summary"),
+  periodValEl: document.getElementById("kpi-period-value"),
+  periodTagEl: document.getElementById("kpi-period-tag"),
+  getData: () => analyticsData,
+});
+if (overviewChartCtrl) {
+  window._redrawLinkooChart = overviewChartCtrl.redraw;
+}
+
+// Analytics Details Engine (All Links Overall OR Individual Single Link)
+const viewAnalytics = viewPanes.analytics;
+let breakdownData = { unique: 0, dimensions: {} };
+let perLinkData = {};
+let linksList = [];
+let selectedAnalyticsCode = "";
+
+if (viewAnalytics) {
+  try {
+    breakdownData = JSON.parse(viewAnalytics.dataset.breakdown || "{}");
+  } catch {
+    breakdownData = { unique: 0, dimensions: {} };
+  }
+  try {
+    perLinkData = JSON.parse(viewAnalytics.dataset.perLink || "{}");
+  } catch {
+    perLinkData = {};
+  }
+  try {
+    linksList = JSON.parse(viewAnalytics.dataset.links || "[]");
+  } catch {
+    linksList = [];
+  }
+
+  const dimLabels = {
+    country: "Country",
+    referrer: "Referrer",
+    device: "Device",
+    browser: "Browser",
+    os: "OS",
+  };
+
+  const linkSelect = document.getElementById("analytics-link-select");
+  const scopeResetBtn = document.getElementById("scope-reset-btn");
+  const scopeOverallPill = document.getElementById("scope-overall-pill");
+  const scopeSelectedInfo = document.getElementById("scope-selected-info");
+  const scopeShortLink = document.getElementById("scope-short-link");
+  const scopeDestLink = document.getElementById("scope-dest-link");
+  const scopeCopyBtn = document.getElementById("scope-copy-btn");
+  const scopeOpenBtn = document.getElementById("scope-open-btn");
+  const breakdownScopeSub = document.getElementById("breakdown-scope-sub");
+
+  const tbody = document.getElementById("breakdown-tbody");
+  const countPill = document.getElementById("breakdown-count");
+  const colLabel = document.getElementById("dim-col-label");
+  let activeDim = "country";
+  let sortKey = "clicks";
+  let sortDir = "desc";
+
+  const getActiveScope = () => {
+    if (selectedAnalyticsCode) {
+      const link = linksList.find((l) => l.code === selectedAnalyticsCode);
+      if (link) {
+        const entry = perLinkData[selectedAnalyticsCode] || {};
+        return {
+          isSingle: true,
+          link,
+          totalClicks: Number(link.clicks || 0),
+          analytics: entry.analytics || { day: [], week: [], month: [] },
+          breakdown: entry.breakdown || { unique: 0, dimensions: {} },
+        };
+      }
+      selectedAnalyticsCode = "";
+    }
+    const totalClicks = linksList.reduce((sum, l) => sum + Number(l.clicks || 0), 0);
+    return {
+      isSingle: false,
+      link: null,
+      totalClicks,
+      analytics: analyticsData,
+      breakdown: breakdownData,
+    };
+  };
+
+  const anChartCtrl = createAreaChartController({
+    idPrefix: "an",
+    cardEl: document.getElementById("an-chart-card"),
+    wrapEl: document.getElementById("an-chart-wrap"),
+    tooltipEl: document.getElementById("an-chart-tooltip"),
+    summaryEl: document.getElementById("an-chart-summary"),
+    periodValEl: document.getElementById("an-period-value"),
+    periodTagEl: document.getElementById("an-period-tag"),
+    getData: () => getActiveScope().analytics,
+    getContextSuffix: () => {
+      const scope = getActiveScope();
+      return scope.isSingle ? `/${scope.link.code}` : "All Links";
+    },
+  });
+  if (anChartCtrl) {
+    window._redrawAnalyticsChart = anChartCtrl.redraw;
+  }
+
+  const populateLinkSelect = () => {
+    if (!linkSelect) return;
+    if (selectedAnalyticsCode && !linksList.some((l) => l.code === selectedAnalyticsCode)) {
+      selectedAnalyticsCode = "";
+    }
+    linkSelect.textContent = "";
+    const allOpt = document.createElement("option");
+    allOpt.value = "";
+    allOpt.textContent = "All Links (Overall Analytics)";
+    linkSelect.appendChild(allOpt);
+
+    for (const r of linksList) {
+      const opt = document.createElement("option");
+      opt.value = r.code;
+      const clicks = Number(r.clicks || 0);
+      opt.textContent = `${r.host}/${r.code} — ${r.url} (${clicks} click${clicks === 1 ? "" : "s"})`;
+      linkSelect.appendChild(opt);
+    }
+    linkSelect.value = selectedAnalyticsCode;
+  };
+
+  const renderBreakdown = () => {
+    if (!tbody) return;
+    const scope = getActiveScope();
+    const activeBreakdown = scope.breakdown || { unique: 0, dimensions: {} };
+    const query = (searchInput?.value || "").trim().toLowerCase();
+    const rawRows = (activeBreakdown.dimensions && activeBreakdown.dimensions[activeDim]) || [];
+    const list = rawRows.filter((r) => !query || String(r.name || "").toLowerCase().includes(query));
+
+    list.sort((a, b) => {
+      const cmp =
+        sortKey === "name"
+          ? String(a.name).localeCompare(String(b.name))
+          : (Number(a[sortKey]) || 0) - (Number(b[sortKey]) || 0);
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+
+    if (colLabel) colLabel.textContent = dimLabels[activeDim] || "Source";
+    if (countPill) countPill.textContent = query ? `${list.length} / ${rawRows.length}` : String(rawRows.length);
+    if (breakdownScopeSub) {
+      breakdownScopeSub.textContent = scope.isSingle ? `${scope.link.host}/${scope.link.code}` : "All Links";
+    }
+
+    for (const arrow of viewAnalytics.querySelectorAll("[data-arrow]")) {
+      arrow.textContent = arrow.dataset.arrow === sortKey ? (sortDir === "asc" ? "↑" : "↓") : "";
+    }
+
+    tbody.textContent = "";
+    if (!list.length) {
+      const tr = createEl("tr");
+      const emptyMsg = query
+        ? "No entries match your search."
+        : scope.isSingle
+          ? `No detailed click data yet for /${scope.link.code}. Open this short link to record Country, Referrer, Device, Browser, and OS breakdowns.`
+          : "No detailed click data yet. Open any short link to record Country, Referrer, Device, Browser, and OS breakdowns.";
+      const td = createEl("td", "table-empty", emptyMsg);
+      td.colSpan = 5;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    for (const r of list) {
+      const tr = createEl("tr");
+
+      const tdName = createEl("td", "col-dim-name");
+      tdName.appendChild(createEl("span", "dim-name-text", r.name));
+      tr.appendChild(tdName);
+
+      const tdClicks = createEl("td", "col-num");
+      tdClicks.appendChild(createEl("span", "status-pill", String(r.clicks)));
+      tr.appendChild(tdClicks);
+
+      const tdUnique = createEl("td", "col-num");
+      tdUnique.appendChild(createEl("span", "unique-pill", String(r.unique)));
+      tr.appendChild(tdUnique);
+
+      const tdShare = createEl("td", "col-share");
+      const wrap = createEl("div", "share-cell");
+      wrap.appendChild(createEl("span", "share-pct", `${Number(r.share || 0).toFixed(1)}%`));
+      const track = createEl("div", "progress-track share-bar");
+      const prog = createEl("progress", "progress-bar");
+      prog.value = Math.min(100, Math.max(0, Number(r.share || 0)));
+      prog.max = 100;
+      track.appendChild(prog);
+      wrap.appendChild(track);
+      tdShare.appendChild(wrap);
+      tr.appendChild(tdShare);
+
+      tr.appendChild(createEl("td", "col-last", r.last || "—"));
+      tbody.appendChild(tr);
+    }
+  };
+
+  const renderAnalyticsScope = () => {
+    const scope = getActiveScope();
+    const b = scope.breakdown || { unique: 0, dimensions: {} };
+    const countries = (b.dimensions && b.dimensions.country) || [];
+    const referrers = (b.dimensions && b.dimensions.referrer) || [];
+    const topCountry = countries[0] || null;
+    const topRef = referrers[0] || null;
+    const days = (scope.analytics && scope.analytics.day) || [];
+    const todayItem = days[days.length - 1] || null;
+
+    if (linkSelect) linkSelect.value = scope.isSingle ? scope.link.code : "";
+    if (scopeResetBtn) scopeResetBtn.classList.toggle("is-hidden", !scope.isSingle);
+    if (scopeOverallPill) {
+      scopeOverallPill.classList.toggle("is-hidden", scope.isSingle);
+      const count = linksList.length;
+      scopeOverallPill.textContent = `All ${count} link${count === 1 ? "" : "s"} combined`;
+    }
+    if (scopeSelectedInfo) {
+      scopeSelectedInfo.classList.toggle("is-hidden", !scope.isSingle);
+      if (scope.isSingle) {
+        if (scopeShortLink) {
+          scopeShortLink.href = scope.link.short;
+          scopeShortLink.title = scope.link.short;
+          scopeShortLink.textContent = `${scope.link.host}/${scope.link.code}`;
+        }
+        if (scopeDestLink) {
+          scopeDestLink.href = scope.link.url;
+          scopeDestLink.title = scope.link.url;
+          scopeDestLink.textContent = scope.link.url;
+        }
+        if (scopeCopyBtn) scopeCopyBtn.dataset.copy = scope.link.short;
+        if (scopeOpenBtn) scopeOpenBtn.href = scope.link.short;
+      }
+    }
+
+    setTextPulse("an-total-clicks", scope.totalClicks);
+    setTextPulse("an-scope-badge", scope.isSingle ? `/${scope.link.code}` : "All links");
+    setTextPulse("an-unique-clicks", b.unique ?? 0);
+    setTextPulse("an-today-clicks", todayItem ? todayItem.value : 0);
+    setTextPulse("an-today-label", todayItem ? todayItem.label : "Today");
+    setTextPulse("an-top-country", topCountry ? topCountry.name : "—", topCountry ? topCountry.name : "No data");
+    setTextPulse(
+      "an-top-country-clicks",
+      topCountry ? `${topCountry.clicks} click${topCountry.clicks === 1 ? "" : "s"}` : "No data"
+    );
+    setTextPulse("an-top-country-share", topCountry ? `${topCountry.share}% share` : "");
+    setTextPulse("an-top-source", topRef ? topRef.name : "—", topRef ? topRef.name : "No data");
+    setTextPulse(
+      "an-top-source-clicks",
+      topRef ? `${topRef.clicks} click${topRef.clicks === 1 ? "" : "s"}` : "No data"
+    );
+    setTextPulse("an-top-source-share", topRef ? `${topRef.share}% share` : "");
+
+    if (anChartCtrl) anChartCtrl.redraw();
+    renderBreakdown();
+  };
+
+  if (linkSelect) {
+    linkSelect.addEventListener("change", () => {
+      selectedAnalyticsCode = linkSelect.value || "";
+      renderAnalyticsScope();
+    });
+  }
+
+  if (scopeResetBtn) {
+    scopeResetBtn.addEventListener("click", () => {
+      selectedAnalyticsCode = "";
+      renderAnalyticsScope();
+    });
+  }
+
+  viewAnalytics.addEventListener("click", (e) => {
+    const dimBtn = e.target.closest("[data-dim]");
+    if (dimBtn) {
+      activeDim = dimBtn.dataset.dim;
+      for (const b of viewAnalytics.querySelectorAll("[data-dim]")) {
+        const match = b === dimBtn;
+        b.classList.toggle("is-active", match);
+        b.setAttribute("aria-selected", String(match));
+      }
+      renderBreakdown();
+      return;
+    }
+
+    const sortBtn = e.target.closest("[data-sort]");
+    if (sortBtn) {
+      const key = sortBtn.dataset.sort;
+      if (sortKey === key) {
+        sortDir = sortDir === "desc" ? "asc" : "desc";
+      } else {
+        sortKey = key;
+        sortDir = key === "name" ? "asc" : "desc";
+      }
+      renderBreakdown();
+    }
+  });
+
+  window._renderBreakdown = renderBreakdown;
+  window._renderAnalyticsScope = renderAnalyticsScope;
+  window._populateLinkSelect = populateLinkSelect;
+  window._selectAnalyticsLink = (code) => {
+    selectedAnalyticsCode = code || "";
+    populateLinkSelect();
+    renderAnalyticsScope();
+  };
+
+  populateLinkSelect();
+  renderAnalyticsScope();
+}
+
+// Restore the view where the last server-rendered form action happened
+const initialView = document.body.dataset.initialView;
+if (initialView && initialView !== "overview") {
+  switchView(initialView);
+}
+
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (overviewChartCtrl) overviewChartCtrl.redraw();
+    if (typeof window._redrawAnalyticsChart === "function" && activeView === "analytics") {
+      window._redrawAnalyticsChart();
+    }
+  }, 120);
+});
 
 // ---------- Real-Time WebSocket Engine (zero polling, zero poke/ping) ----------
 const liveBadge = document.getElementById("live-status");
@@ -765,6 +985,12 @@ const buildLinkRow = (r, rowClass, source) => {
 
   const tdAct = createEl("td", "col-actions");
   const wrap = createEl("div", "row-actions");
+
+  const statsBtn = createEl("button", "act-btn act-stats", "Stats");
+  statsBtn.type = "button";
+  statsBtn.dataset.inspectLink = r.code;
+  statsBtn.title = `View analytics for ${r.code}`;
+  wrap.appendChild(statsBtn);
 
   const copyBtn = createEl("button", "act-btn act-copy");
   copyBtn.type = "button";
@@ -917,6 +1143,7 @@ const applySnapshot = (snap) => {
     r: snap.rows,
     a: snap.analytics,
     b: snap.breakdown,
+    p: snap.per_link,
   });
   if (signature === lastSnapshotSignature) return;
   lastSnapshotSignature = signature;
@@ -926,9 +1153,7 @@ const applySnapshot = (snap) => {
   const rows = Array.isArray(snap.rows) ? snap.rows : [];
   const topLinks = Array.isArray(snap.top_links) ? snap.top_links : [];
   const countries = (b.dimensions && b.dimensions.country) || [];
-  const referrers = (b.dimensions && b.dimensions.referrer) || [];
   const topCountry = countries[0] || null;
-  const topRef = referrers[0] || null;
 
   // Overview KPIs
   setTextPulse("kpi-total-links", s.total_links ?? 0);
@@ -944,14 +1169,6 @@ const applySnapshot = (snap) => {
   );
   setTextPulse("kpi-top-country-share", topCountry ? `${topCountry.share}% share` : "No data");
 
-  // Analytics View KPIs
-  setTextPulse("an-total-clicks", s.total_clicks ?? 0);
-  setTextPulse("an-unique-clicks", b.unique ?? 0);
-  setTextPulse("an-top-country", topCountry ? topCountry.name : "—");
-  setTextPulse("an-top-country-clicks", topCountry ? `${topCountry.clicks} clicks` : "No data");
-  setTextPulse("an-top-source", topRef ? topRef.name : "—");
-  setTextPulse("an-top-source-clicks", topRef ? `${topRef.clicks} clicks` : "No data");
-
   // Create Link & Your Links metadata
   const viewAllBtn = document.getElementById("create-view-all-btn");
   if (viewAllBtn) viewAllBtn.textContent = `View all links (${s.total_links ?? 0})`;
@@ -961,7 +1178,8 @@ const applySnapshot = (snap) => {
     allSub.textContent = `Full library · ${tc} total click${tc === 1 ? "" : "s"}`;
   }
 
-  // Chart & breakdown state
+  // Chart, breakdown, and per-link state
+  linksList = rows;
   if (snap.analytics) {
     analyticsData = snap.analytics;
     if (typeof window._redrawLinkooChart === "function") {
@@ -969,8 +1187,12 @@ const applySnapshot = (snap) => {
     }
   }
   breakdownData = b;
-  if (typeof window._renderBreakdown === "function") {
-    window._renderBreakdown();
+  perLinkData = snap.per_link && typeof snap.per_link === "object" ? snap.per_link : {};
+  if (typeof window._populateLinkSelect === "function") {
+    window._populateLinkSelect();
+  }
+  if (typeof window._renderAnalyticsScope === "function") {
+    window._renderAnalyticsScope();
   }
 
   // Lists & tables

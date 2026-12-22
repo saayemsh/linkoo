@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="/static/style.css?v=18">
-<script src="/static/app.js?v=10" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=19">
+<script src="/static/app.js?v=11" defer></script>
 </head>
 <body class="{% if admin %}is-dashboard{% else %}is-login{% endif %}"{% if admin %} data-initial-view="{{ initial_view or 'overview' }}"{% endif %}>
 
@@ -422,6 +422,7 @@
                 </td>
                 <td class="col-actions">
                   <div class="row-actions">
+                    <button type="button" class="act-btn act-stats" data-inspect-link="{{ r.code }}" title="View analytics for {{ r.code }}">Stats</button>
                     <button type="button" class="act-btn act-copy" data-copy="{{ short }}" title="Copy short link">
                       <span data-label>Copy</span>
                     </button>
@@ -451,9 +452,40 @@
     </section>
     </div>
 
-    <!-- Analytics Details Engine View (Adsterra-style breakdowns, no payment metrics) -->
-    <div class="view-pane is-hidden" id="view-analytics" data-breakdown='{{ breakdown|tojson }}'>
-      <section class="kpi-row" aria-label="Click source summary">
+    <!-- Analytics Details Engine View (Overall or Individual Single Link) -->
+    <div class="view-pane is-hidden" id="view-analytics" data-breakdown='{{ breakdown|tojson }}' data-per-link='{{ per_link|tojson }}' data-links='{{ initial_links|tojson }}'>
+      <section class="card scope-card" aria-label="Select link for analytics">
+        <div class="scope-row">
+          <div class="scope-picker">
+            <label class="scope-label" for="analytics-link-select">Viewing Analytics For</label>
+            <div class="scope-controls">
+              <select id="analytics-link-select" class="scope-select" aria-label="Select link for analytics">
+                <option value="">All Links (Overall Analytics)</option>
+                {% for r in rows %}
+                <option value="{{ r.code }}">{{ request.host }}/{{ r.code }} — {{ r.url }} ({{ r.clicks }} click{% if r.clicks != 1 %}s{% endif %})</option>
+                {% endfor %}
+              </select>
+              <button type="button" class="btn btn-soft-outline btn-sm is-hidden" id="scope-reset-btn">All Links</button>
+            </div>
+          </div>
+
+          <div class="scope-meta" id="scope-meta">
+            <span class="scope-pill" id="scope-overall-pill">All {{ total_links }} link{% if total_links != 1 %}s{% endif %} combined</span>
+            <div class="scope-selected-info is-hidden" id="scope-selected-info">
+              <div class="scope-link-details">
+                <a class="short-link" id="scope-short-link" href="#" target="_blank" rel="noopener noreferrer"></a>
+                <a class="dest-link" id="scope-dest-link" href="#" target="_blank" rel="noopener noreferrer"></a>
+              </div>
+              <div class="row-actions">
+                <button type="button" class="act-btn act-copy" id="scope-copy-btn" data-copy=""><span data-label>Copy</span></button>
+                <a class="act-btn act-open" id="scope-open-btn" href="#" target="_blank" rel="noopener noreferrer">Open</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="kpi-row analytics-kpi-row" aria-label="Click source summary">
         <div class="kpi-card">
           <div class="kpi-head">
             <span class="kpi-icon" aria-hidden="true">
@@ -466,7 +498,7 @@
             <span class="kpi-label">Total Clicks</span>
           </div>
           <strong class="kpi-value" id="an-total-clicks">{{ total_clicks }}</strong>
-          <div class="kpi-foot"><span class="trend trend-up">All links</span> <span class="trend-note">Tracked redirects</span></div>
+          <div class="kpi-foot"><span class="trend trend-up" id="an-scope-badge">All links</span> <span class="trend-note">Tracked redirects</span></div>
         </div>
 
         <div class="kpi-card">
@@ -489,6 +521,35 @@
           <div class="kpi-head">
             <span class="kpi-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+              </svg>
+            </span>
+            <span class="kpi-label">Period Clicks</span>
+          </div>
+          <strong class="kpi-value" id="an-period-value">0</strong>
+          <div class="kpi-foot"><span class="trend trend-up" id="an-period-tag">14 days</span> <span class="trend-note">Selected range</span></div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+                <line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/>
+                <line x1="3" y1="10" x2="21" y2="10"/>
+              </svg>
+            </span>
+            <span class="kpi-label">Today's Clicks</span>
+          </div>
+          <strong class="kpi-value" id="an-today-clicks">{{ today_clicks }}</strong>
+          <div class="kpi-foot"><span class="trend trend-up" id="an-today-label">{{ today_label }}</span> <span class="trend-note">UTC today</span></div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10"/>
                 <line x1="2" y1="12" x2="22" y2="12"/>
                 <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
@@ -496,8 +557,8 @@
             </span>
             <span class="kpi-label">Top Country</span>
           </div>
-          <strong class="kpi-value kpi-value-sm" id="an-top-country">{{ top_country.name if top_country else "—" }}</strong>
-          <div class="kpi-foot"><span class="trend trend-neutral" id="an-top-country-clicks">{{ (top_country.clicks ~ " clicks") if top_country else "No data" }}</span></div>
+          <strong class="kpi-value kpi-value-sm" id="an-top-country" title="{{ top_country.name if top_country else 'No data' }}">{{ top_country.name if top_country else "—" }}</strong>
+          <div class="kpi-foot"><span class="trend trend-neutral" id="an-top-country-clicks">{{ (top_country.clicks ~ " clicks") if top_country else "No data" }}</span> <span class="trend-note" id="an-top-country-share">{{ (top_country.share ~ "% share") if top_country else "" }}</span></div>
         </div>
 
         <div class="kpi-card">
@@ -513,8 +574,25 @@
             </span>
             <span class="kpi-label">Top Source</span>
           </div>
-          <strong class="kpi-value kpi-value-sm" id="an-top-source">{{ top_ref.name if top_ref else "—" }}</strong>
-          <div class="kpi-foot"><span class="trend trend-neutral" id="an-top-source-clicks">{{ (top_ref.clicks ~ " clicks") if top_ref else "No data" }}</span></div>
+          <strong class="kpi-value kpi-value-sm" id="an-top-source" title="{{ top_ref.name if top_ref else 'No data' }}">{{ top_ref.name if top_ref else "—" }}</strong>
+          <div class="kpi-foot"><span class="trend trend-neutral" id="an-top-source-clicks">{{ (top_ref.clicks ~ " clicks") if top_ref else "No data" }}</span> <span class="trend-note" id="an-top-source-share">{{ (top_ref.share ~ "% share") if top_ref else "" }}</span></div>
+        </div>
+      </section>
+
+      <section class="card analytics-chart-card" id="an-chart-card" aria-label="Clicks over time">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Clicks Over Time</h2>
+            <span class="card-sub" id="an-chart-summary">Last 14 days</span>
+          </div>
+          <div class="range-tabs" role="tablist" aria-label="Analytics timeline range">
+            <button type="button" class="range-tab is-active" role="tab" aria-selected="true" data-range="day">Day</button>
+            <button type="button" class="range-tab" role="tab" aria-selected="false" data-range="week">Week</button>
+            <button type="button" class="range-tab" role="tab" aria-selected="false" data-range="month">Month</button>
+          </div>
+        </div>
+        <div class="chart-wrap" id="an-chart-wrap">
+          <div class="chart-tooltip is-hidden" id="an-chart-tooltip" role="tooltip"></div>
         </div>
       </section>
 
@@ -523,6 +601,7 @@
           <div class="table-title-wrap">
             <h2 id="details-title" class="card-title">Click Source Breakdown</h2>
             <span class="count-pill" id="breakdown-count">0</span>
+            <span class="card-sub" id="breakdown-scope-sub">All Links</span>
           </div>
           <div class="range-tabs dim-tabs" role="tablist" aria-label="Breakdown dimension">
             <button type="button" class="range-tab is-active" role="tab" aria-selected="true" data-dim="country">Country</button>
@@ -697,6 +776,7 @@
                 </td>
                 <td class="col-actions">
                   <div class="row-actions">
+                    <button type="button" class="act-btn act-stats" data-inspect-link="{{ r.code }}" title="View analytics for {{ r.code }}">Stats</button>
                     <button type="button" class="act-btn act-copy" data-copy="{{ short }}" title="Copy short link">
                       <span data-label>Copy</span>
                     </button>

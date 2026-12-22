@@ -34,6 +34,10 @@ analytics_meta = db.reference("analytics_meta")
 stats_ref = db.reference("stats")
 stats_meta_ref = db.reference("stats_meta")
 seen_visitors_ref = db.reference("seen_visitors")
+link_click_log_ref = db.reference("link_click_log")
+link_stats_ref = db.reference("link_stats")
+link_stats_meta_ref = db.reference("link_stats_meta")
+link_seen_visitors_ref = db.reference("link_seen_visitors")
 
 _geo_cache = {}
 _geo_lock = threading.Lock()
@@ -162,7 +166,31 @@ def _parse_referrer(ref_header):
         return "Direct"
 
 
-def _record_click_details(ip, header_code, ua, ref_header, timestamp_iso):
+def _update_breakdown_stats(target_stats_ref, target_meta_ref, target_seen_ref, dims, visitor_id, timestamp_iso):
+    """Increment total/unique breakdown metrics for either global or single-link scope."""
+    g_ref = target_seen_ref.child("global").child(visitor_id)
+    if not g_ref.get():
+        g_ref.set(True)
+        target_meta_ref.update({"unique": {".sv": {"increment": 1}}})
+
+    for dim, label in dims.items():
+        key = _safe_key(label)
+        b_ref = target_stats_ref.child(dim).child(key)
+        seen_ref = target_seen_ref.child(dim).child(key).child(visitor_id)
+        is_new = not bool(seen_ref.get())
+        if is_new:
+            seen_ref.set(True)
+        patch = {
+            "name": label,
+            "clicks": {".sv": {"increment": 1}},
+            "last": timestamp_iso,
+        }
+        if is_new:
+            patch["unique"] = {".sv": {"increment": 1}}
+        b_ref.update(patch)
+
+
+def _record_click_details(code, ip, header_code, ua, ref_header, timestamp_iso):
     try:
         country = _resolve_country(ip, header_code)
         device, browser, os_name = _parse_ua(ua)
@@ -177,28 +205,18 @@ def _record_click_details(ip, header_code, ua, ref_header, timestamp_iso):
             "os": os_name,
         }
 
-        # Global unique check
-        g_ref = seen_visitors_ref.child("global").child(visitor_id)
-        if not g_ref.get():
-            g_ref.set(True)
-            stats_meta_ref.update({"unique": {".sv": {"increment": 1}}})
-
-        # Per-dimension click + unique + last timestamp updates
-        for dim, label in dims.items():
-            key = _safe_key(label)
-            b_ref = stats_ref.child(dim).child(key)
-            seen_ref = seen_visitors_ref.child(dim).child(key).child(visitor_id)
-            is_new = not bool(seen_ref.get())
-            if is_new:
-                seen_ref.set(True)
-            patch = {
-                "name": label,
-                "clicks": {".sv": {"increment": 1}},
-                "last": timestamp_iso,
-            }
-            if is_new:
-                patch["unique"] = {".sv": {"increment": 1}}
-            b_ref.update(patch)
+        _update_breakdown_stats(
+            stats_ref, stats_meta_ref, seen_visitors_ref, dims, visitor_id, timestamp_iso
+        )
+        if code:
+            _update_breakdown_stats(
+                link_stats_ref.child(code),
+                link_stats_meta_ref.child(code),
+                link_seen_visitors_ref.child(code),
+                dims,
+                visitor_id,
+                timestamp_iso,
+            )
     except Exception:
         pass
 
@@ -318,7 +336,7 @@ failures = {}  # ip -> times of failed logins
 
 
 def fetch_dashboard_data():
-    """Fetch fresh links, click timeline, and breakdown analytics from Firebase."""
+    """Fetch fresh links, overall analytics, and per-link analytics from Firebase."""
     data = links.order_by_child("created").limit_to_last(100).get() or {}
     rows = [{"code": k, **v} for k, v in reversed(list(data.items()))]
     meta = analytics_meta.get() or {}
@@ -333,20 +351,31 @@ def fetch_dashboard_data():
     raw_stats = stats_ref.get() or {}
     raw_meta = stats_meta_ref.get() or {}
     breakdown = build_breakdown(raw_stats, raw_meta)
-    return rows, analytics, breakdown
+
+    raw_link_logs = link_click_log_ref.get() or {}
+    raw_link_stats = link_stats_ref.get() or {}
+    raw_link_meta = link_stats_meta_ref.get() or {}
+    per_link = {}
+    for row in rows:
+        code = str(row.get("code", ""))
+        if not code:
+            continue
+        link_log = raw_link_logs.get(code) if isinstance(raw_link_logs, dict) else {}
+        l_stats = raw_link_stats.get(code) if isinstance(raw_link_stats, dict) else {}
+        l_meta = raw_link_meta.get(code) if isinstance(raw_link_meta, dict) else {}
+        per_link[code] = {
+            "analytics": build_analytics(link_log if isinstance(link_log, dict) else {}),
+            "breakdown": build_breakdown(
+                l_stats if isinstance(l_stats, dict) else {},
+                l_meta if isinstance(l_meta, dict) else {},
+            ),
+        }
+
+    return rows, analytics, breakdown, per_link
 
 
-def build_snapshot_payload(host_url, host, rows=None, analytics=None, breakdown=None):
-    """Build a JSON-serializable real-time snapshot for WebSocket clients."""
-    if rows is None or analytics is None or breakdown is None:
-        rows, analytics, breakdown = fetch_dashboard_data()
-    total_links = len(rows)
-    total_clicks = sum(int(r.get("clicks", 0) or 0) for r in rows)
-    avg_clicks = round(total_clicks / total_links, 1) if total_links > 0 else 0.0
-    days = analytics.get("day") or []
-    today_clicks = int(days[-1]["value"]) if days else 0
-    today_label = days[-1]["label"] if days else "Today"
-
+def normalize_rows(rows, host_url, host):
+    """Normalize link records for template rendering and WebSocket snapshots."""
     norm_rows = []
     for r in rows:
         code = str(r.get("code", ""))
@@ -357,6 +386,21 @@ def build_snapshot_payload(host_url, host, rows=None, analytics=None, breakdown=
             "short": f"{host_url}{code}",
             "host": host,
         })
+    return norm_rows
+
+
+def build_snapshot_payload(host_url, host, rows=None, analytics=None, breakdown=None, per_link=None):
+    """Build a JSON-serializable real-time snapshot for WebSocket clients."""
+    if rows is None or analytics is None or breakdown is None or per_link is None:
+        rows, analytics, breakdown, per_link = fetch_dashboard_data()
+    total_links = len(rows)
+    total_clicks = sum(int(r.get("clicks", 0) or 0) for r in rows)
+    avg_clicks = round(total_clicks / total_links, 1) if total_links > 0 else 0.0
+    days = analytics.get("day") or []
+    today_clicks = int(days[-1]["value"]) if days else 0
+    today_label = days[-1]["label"] if days else "Today"
+
+    norm_rows = normalize_rows(rows, host_url, host)
 
     top_sorted = sorted(norm_rows, key=lambda x: (-x["clicks"], x["code"]))[:4]
     max_top = top_sorted[0]["clicks"] if top_sorted and top_sorted[0]["clicks"] > 0 else 1
@@ -371,6 +415,7 @@ def build_snapshot_payload(host_url, host, rows=None, analytics=None, breakdown=
         "top_links": top_links,
         "analytics": analytics,
         "breakdown": breakdown,
+        "per_link": per_link,
         "summary": {
             "total_links": total_links,
             "total_clicks": total_clicks,
@@ -431,7 +476,15 @@ class LiveHub:
                     self._streams_started = False
 
         threading.Thread(
-            target=lambda: [_attach(r) for r in (links, click_log, stats_ref, stats_meta_ref)],
+            target=lambda: [_attach(r) for r in (
+                links,
+                click_log,
+                stats_ref,
+                stats_meta_ref,
+                link_click_log_ref,
+                link_stats_ref,
+                link_stats_meta_ref,
+            )],
             daemon=True,
         ).start()
 
@@ -453,7 +506,7 @@ class LiveHub:
         if not targets:
             return
         try:
-            rows, analytics, breakdown = fetch_dashboard_data()
+            rows, analytics, breakdown, per_link = fetch_dashboard_data()
         except Exception:
             return
 
@@ -463,7 +516,7 @@ class LiveHub:
             key = (host_url, host)
             if key not in cache:
                 cache[key] = json.dumps(
-                    build_snapshot_payload(host_url, host, rows, analytics, breakdown)
+                    build_snapshot_payload(host_url, host, rows, analytics, breakdown, per_link)
                 )
             try:
                 ws.send(cache[key])
@@ -539,18 +592,23 @@ def home():
     rows = []
     analytics = None
     breakdown = None
+    per_link = {}
+    initial_links = []
     initial_view = "overview"
     if session.get("admin"):
         initial_view = session.pop("active_view", "overview")
         if initial_view not in ("overview", "analytics", "create", "links"):
             initial_view = "overview"
-        rows, analytics, breakdown = fetch_dashboard_data()
+        rows, analytics, breakdown, per_link = fetch_dashboard_data()
+        initial_links = normalize_rows(rows, request.host_url, request.host)
     return render_template(
         "index.html",
         admin=session.get("admin"),
         rows=rows,
         analytics=analytics,
         breakdown=breakdown,
+        per_link=per_link,
+        initial_links=initial_links,
         initial_view=initial_view,
     )
 
@@ -658,6 +716,10 @@ def delete(code):
     ok = False
     if CODE_RE.match(code):
         links.child(code).delete()
+        link_click_log_ref.child(code).delete()
+        link_stats_ref.child(code).delete()
+        link_stats_meta_ref.child(code).delete()
+        link_seen_visitors_ref.child(code).delete()
         ok = True
         message = "Deleted."
         hub.schedule_broadcast(0.05)
@@ -684,6 +746,10 @@ def clear_stats():
         stats_ref.delete()
         stats_meta_ref.delete()
         seen_visitors_ref.delete()
+        link_click_log_ref.delete()
+        link_stats_ref.delete()
+        link_stats_meta_ref.delete()
+        link_seen_visitors_ref.delete()
         all_links = links.get() or {}
         if all_links:
             updates = {f"{code}/clicks": 0 for code in all_links.keys()}
@@ -715,6 +781,7 @@ def go(code):
     ts_label = now_utc.strftime("%Y-%m-%d %H:%M UTC")
     ref.update({"clicks": {".sv": {"increment": 1}}})
     click_log.update({day_key: {".sv": {"increment": 1}}})
+    link_click_log_ref.child(code).update({day_key: {".sv": {"increment": 1}}})
     hub.schedule_broadcast(0.1)
 
     visitor_ip = request.headers.get("CF-Connecting-IP") or request.remote_addr or ""
@@ -729,7 +796,7 @@ def go(code):
     ref_header = request.headers.get("Referer", "")
 
     def _track_and_push():
-        _record_click_details(visitor_ip.strip(), header_country, ua, ref_header, ts_label)
+        _record_click_details(code, visitor_ip.strip(), header_country, ua, ref_header, ts_label)
         hub.schedule_broadcast(0.08)
 
     threading.Thread(target=_track_and_push, daemon=True).start()

@@ -84,7 +84,7 @@ a {
   text-decoration: none;
 }
 
-button, input {
+button, input, select {
   font-family: inherit;
   font-size: inherit;
 }
@@ -592,13 +592,10 @@ button, input {
 }
 
 @media (max-width: 82rem) {
-  .kpi-row {
+  .kpi-row,
+  #view-analytics .kpi-row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-}
-
-#view-analytics .kpi-row {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .kpi-card {
@@ -1082,7 +1079,7 @@ button, input {
 }
 
 .cell-short {
-  width: 34%;
+  width: 30%;
 }
 
 .short-link {
@@ -1105,7 +1102,7 @@ button, input {
 }
 
 .cell-dest {
-  width: 31%;
+  width: 28%;
 }
 
 .dest-link {
@@ -1137,7 +1134,7 @@ button, input {
 }
 
 .col-actions {
-  width: 26%;
+  width: 33%;
   text-align: right !important;
 }
 
@@ -1158,6 +1155,18 @@ button, input {
   font-weight: 600;
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.act-stats {
+  background: var(--surface-subtle);
+  color: var(--purple-deep);
+  border-color: var(--border);
+}
+
+.act-stats:hover {
+  background: var(--purple-soft);
+  color: var(--purple);
+  border-color: var(--purple);
 }
 
 .act-copy {
@@ -1335,10 +1344,118 @@ button, input {
   white-space: nowrap;
 }
 
+/* Analytics Scope Selector & Per-Link View */
+.scope-card {
+  flex: none;
+  padding: 0.65rem 0.9rem;
+}
+
+.scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+}
+
+.scope-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.scope-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+}
+
+.scope-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.scope-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 32rem;
+  padding: 0.42rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.scope-select:focus {
+  outline: none;
+  border-color: var(--purple);
+  box-shadow: 0 0 0 3px var(--purple-soft);
+}
+
+.scope-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.scope-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.28rem 0.68rem;
+  border-radius: 999px;
+  background: var(--purple-soft);
+  color: var(--purple);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.scope-selected-info {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.36rem 0.55rem;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.scope-link-details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 22rem;
+}
+
+.scope-link-details .short-link {
+  font-size: 0.78rem;
+}
+
+.scope-link-details .dest-link {
+  font-size: 0.72rem;
+}
+
+.analytics-chart-card {
+  flex: none;
+}
+
 /* Analytics Details Engine Card */
 .details-card {
   flex: 1 1 0;
-  min-height: 16rem;
+  min-height: 18rem;
 }
 
 .details-head {
