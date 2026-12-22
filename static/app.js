@@ -9,6 +9,23 @@ const createEl = (tag, className, text) => {
   return el;
 };
 
+const setTextPulse = (id, value, titleText) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const next = String(value);
+  const changed = el.textContent !== next;
+  el.textContent = next;
+  if (titleText !== undefined) el.title = titleText;
+  if (changed) {
+    const card = el.closest(".kpi-card");
+    if (card) {
+      card.classList.add("is-updated");
+      clearTimeout(card._pulseTimer);
+      card._pulseTimer = setTimeout(() => card.classList.remove("is-updated"), 700);
+    }
+  }
+};
+
 const createSvgIcon = (paths, size = 15, strokeWidth = 2.2) => {
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
@@ -936,23 +953,6 @@ const setLiveStatus = (state, text) => {
   liveBadge.classList.remove("is-live", "is-connecting", "is-offline");
   liveBadge.classList.add(`is-${state}`);
   liveText.textContent = text;
-};
-
-const setTextPulse = (id, value, titleText) => {
-  const el = document.getElementById(id);
-  if (!el) return;
-  const next = String(value);
-  const changed = el.textContent !== next;
-  el.textContent = next;
-  if (titleText !== undefined) el.title = titleText;
-  if (changed) {
-    const card = el.closest(".kpi-card");
-    if (card) {
-      card.classList.add("is-updated");
-      clearTimeout(card._pulseTimer);
-      card._pulseTimer = setTimeout(() => card.classList.remove("is-updated"), 700);
-    }
-  }
 };
 
 const buildLinkRow = (r, rowClass, source) => {
