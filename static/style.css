@@ -76,7 +76,8 @@ body {
 body.is-dashboard {
   height: 100dvh;
   overflow: hidden;
-  padding: 0.55rem;
+  padding: 0;
+  background: var(--frame-bg);
 }
 
 a {
@@ -147,21 +148,11 @@ button, input, select {
 /* App Outer Frame */
 .app-frame {
   height: 100%;
-  max-width: 90rem;
-  margin-inline: auto;
+  width: 100%;
   display: grid;
   grid-template-columns: 12.25rem minmax(0, 1fr);
   background: var(--frame-bg);
-  border-radius: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  box-shadow: var(--shadow-frame);
   overflow: hidden;
-}
-
-@media (prefers-color-scheme: dark) {
-  .app-frame {
-    border-color: var(--border);
-  }
 }
 
 /* Left Sidebar */
